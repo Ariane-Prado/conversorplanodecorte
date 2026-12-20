@@ -9,7 +9,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY constantes.py regras_marcenaria.py conversor_core.py database.py auth.py web_app.py ./
+COPY constantes.py regras_marcenaria.py conversor_core.py cortecloud_client.py database.py auth.py web_app.py ./
 COPY static ./static
 
 EXPOSE 8000

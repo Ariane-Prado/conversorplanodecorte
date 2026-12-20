@@ -6,6 +6,8 @@ const state = {
   histEscopo: "todos",
   empStatusFiltro: "",
   empresasCache: [],
+  cortecloudConfig: null,
+  cortecloudContextoEnvio: null,
   arquivoXml: null,
   cantoLModulos: [],
   cantoLMargens: {}, // { nomeModulo: 0 | 50 | 100 }
@@ -139,6 +141,8 @@ function entrarNoApp(usuario) {
   const podeGerirUsuarios = Boolean(usuario.is_superadmin || usuario.is_empresa_admin);
   $("#nav-tab-empresas").classList.toggle("hidden", !usuario.is_superadmin);
   $("#nav-tab-admin").classList.toggle("hidden", !podeGerirUsuarios);
+  $("#nav-tab-cortecloud").classList.toggle("hidden", !podeGerirUsuarios);
+  carregarConfigCortecloud(true);
 
   if (usuario.is_superadmin) {
     $("#users-page-title").textContent = "Usuários do Sistema";
@@ -180,6 +184,9 @@ function mudarAba(nome) {
   if (nome === "empresas" && state.usuario?.is_superadmin) carregarEmpresasAdmin();
   if (nome === "admin" && (state.usuario?.is_superadmin || state.usuario?.is_empresa_admin)) {
     carregarUsuariosAdmin();
+  }
+  if (nome === "cortecloud" && (state.usuario?.is_superadmin || state.usuario?.is_empresa_admin)) {
+    carregarConfigCortecloud(false);
   }
 }
 
@@ -404,6 +411,10 @@ function vincularEventos() {
       copiou ? "success" : "error"
     );
   });
+  $("#btn-cc-baixar-json").addEventListener("click", baixarJsonCortecloudAtual);
+  $("#form-cc-direct").addEventListener("submit", executarEnvioDiretoCortecloud);
+  $("#form-cc-config").addEventListener("submit", salvarConfigCortecloud);
+  $("#btn-testar-cc").addEventListener("click", testarConexaoCortecloudUI);
 
   // Admin usuários
   $("#form-new-user").addEventListener("submit", criarUsuarioAdmin);
@@ -1025,20 +1036,196 @@ async function copiarTexto(texto) {
   }
 }
 
-async function abrirModalCortecloud(data) {
+async function abrirModalCortecloud(data, contextoEnvio = null) {
+  state.cortecloudContextoEnvio = contextoEnvio;
+  state.cortecloudProjetoId = data.projeto_id || null;
   const tsv = data.tsv || "";
   $("#cc-tsv-preview").value = tsv;
   $("#btn-cc-abrir").href = data.url_cortecloud || "https://cortecloud.com.br";
+
+  const cfg = state.cortecloudConfig;
+  const podeEnviarApi = Boolean(cfg && cfg.configurado && contextoEnvio);
+  $("#cc-api-section").classList.toggle("hidden", !podeEnviarApi);
+  $("#cc-api-not-configured").classList.toggle("hidden", podeEnviarApi || !contextoEnvio);
+  $("#cc-direct-result").classList.add("hidden");
+
+  if (podeEnviarApi) {
+    $("#cc-send-pedido").value = "";
+    $("#cc-send-carp-code").value = cfg.default_carpenter_code || "";
+    $("#cc-send-carp-name").value = cfg.default_carpenter_name || "";
+    $("#cc-send-carp-email").value = cfg.default_carpenter_email || "";
+  }
+
   const copiou = await copiarTexto(tsv);
   const statusEl = $("#cc-status-msg");
   if (copiou) {
     statusEl.className = "alert alert-success";
-    statusEl.textContent = `✅ ${data.total_pecas} peça(s) (${data.total_linhas} linhas) copiadas e projeto salvo no histórico!`;
+    statusEl.textContent = `✅ ${data.total_pecas} peça(s) (${data.total_linhas} linhas) prontas e copiadas!`;
   } else {
     statusEl.className = "alert alert-error";
     statusEl.textContent = "⚠️ Clique em 'Copiar novamente' abaixo antes de colar no Cortecloud.";
   }
   $("#modal-cortecloud").classList.remove("hidden");
+}
+
+async function carregarConfigCortecloud(silencioso = false) {
+  try {
+    const resp = await apiFetch("/api/cortecloud/config");
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const cfg = data.config || {};
+    state.cortecloudConfig = cfg;
+    if (silencioso) return;
+
+    $("#cc-cfg-ambiente").value = cfg.ambiente || "producao";
+    $("#cc-cfg-company").value = cfg.company_internal_code || "";
+    $("#cc-cfg-apikey").value = cfg.api_key || "";
+    $("#cc-cfg-secret").value = "";
+    $("#cc-secret-status").textContent = cfg.tem_secret_key ? "(chave já salva)" : "(não configurada)";
+    $("#cc-cfg-prod").value = cfg.production_internal_code || "";
+    $("#cc-cfg-carp-code").value = cfg.default_carpenter_code || "";
+    $("#cc-cfg-carp-name").value = cfg.default_carpenter_name || "";
+    $("#cc-cfg-carp-email").value = cfg.default_carpenter_email || "";
+
+    const mapa = cfg.mapa_materiais || {};
+    $("#cc-cfg-mapa").value = Object.entries(mapa)
+      .map(([k, v]) => `${k} = ${v}`)
+      .join("\n");
+  } catch {
+    // silencioso
+  }
+}
+
+function parseMapaMateriaisTexto(texto) {
+  const mapa = {};
+  for (const linha of (texto || "").split(/\r?\n/)) {
+    const idx = linha.indexOf("=");
+    if (idx <= 0) continue;
+    const k = linha.slice(0, idx).trim();
+    const v = linha.slice(idx + 1).trim();
+    if (k && v) mapa[k] = v;
+  }
+  return mapa;
+}
+
+async function salvarConfigCortecloud(e) {
+  e.preventDefault();
+  try {
+    const resp = await apiFetch("/api/cortecloud/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ambiente: $("#cc-cfg-ambiente").value,
+        company_internal_code: $("#cc-cfg-company").value.trim(),
+        api_key: $("#cc-cfg-apikey").value.trim(),
+        secret_key: $("#cc-cfg-secret").value.trim(),
+        production_internal_code: $("#cc-cfg-prod").value.trim(),
+        default_carpenter_code: $("#cc-cfg-carp-code").value.trim(),
+        default_carpenter_name: $("#cc-cfg-carp-name").value.trim(),
+        default_carpenter_email: $("#cc-cfg-carp-email").value.trim(),
+        mapa_materiais: parseMapaMateriaisTexto($("#cc-cfg-mapa").value),
+      }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      showToast(data.detail || "Erro ao salvar configuração.", "error");
+      return;
+    }
+    state.cortecloudConfig = data.config;
+    $("#cc-cfg-secret").value = "";
+    $("#cc-secret-status").textContent = data.config?.tem_secret_key ? "(chave já salva)" : "(não configurada)";
+    showToast("Configuração do Cortecloud salva!", "success");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function testarConexaoCortecloudUI() {
+  const btn = $("#btn-testar-cc");
+  btn.disabled = true;
+  btn.textContent = "⏳ Testando...";
+  try {
+    const resp = await apiFetch("/api/cortecloud/testar", { method: "POST" });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      showToast(data.detail || "Falha ao autenticar no Cortecloud.", "error");
+      return;
+    }
+    showToast(data.mensagem || "Conexão HMAC OK!", "success");
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🔌 Testar Conexão HMAC";
+  }
+}
+
+async function executarEnvioDiretoCortecloud(e) {
+  e.preventDefault();
+  const ctx = state.cortecloudContextoEnvio;
+  if (!ctx) return;
+
+  const btn = $("#btn-cc-enviar-api");
+  const resBox = $("#cc-direct-result");
+  resBox.classList.add("hidden");
+  btn.disabled = true;
+  btn.textContent = "⏳ Enviando para Cortecloud...";
+
+  try {
+    const resp = await apiFetch("/api/cortecloud/enviar-servico", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        cliente: ctx.cliente,
+        ambiente: ctx.ambiente,
+        nome_xml: ctx.nome_xml,
+        colunas: ctx.colunas,
+        linhas: ctx.linhas,
+        service_internal_code: $("#cc-send-pedido").value.trim(),
+        carpenter_internal_code: $("#cc-send-carp-code").value.trim(),
+        carpenter_name: $("#cc-send-carp-name").value.trim(),
+        carpenter_email: $("#cc-send-carp-email").value.trim(),
+      }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      resBox.className = "alert alert-error";
+      resBox.textContent = data.detail || "Erro ao enviar serviço para a API do Cortecloud.";
+      resBox.classList.remove("hidden");
+      return;
+    }
+    resBox.className = "alert alert-success";
+    resBox.textContent = `🎉 Serviço enviado com sucesso ao Cortecloud! ID do serviço: #${data.cortecloud_service_id ?? "confirmado"}`;
+    resBox.classList.remove("hidden");
+    showToast(`Serviço #${data.cortecloud_service_id} criado no Cortecloud!`, "success");
+  } catch (err) {
+    resBox.className = "alert alert-error";
+    resBox.textContent = err.message;
+    resBox.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "⚡ Enviar Direto pela API Cortecloud";
+  }
+}
+
+async function baixarJsonCortecloudAtual() {
+  const projId = state.cortecloudProjetoId;
+  if (!projId) {
+    showToast("Nenhum projeto carregado para exportar JSON.", "error");
+    return;
+  }
+  try {
+    const resp = await apiFetch(`/api/historico/${projId}/cortecloud-json`);
+    if (!resp.ok) {
+      const d = await resp.json().catch(() => ({}));
+      showToast(d.detail || "Erro ao gerar JSON do Cortecloud.", "error");
+      return;
+    }
+    await salvarBlobDeResposta(resp, `cortecloud_${projId}.json`);
+    showToast("Arquivo .json oficial do Cortecloud baixado!", "success");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
 }
 
 async function enviarParaCortecloud() {
@@ -1052,17 +1239,21 @@ async function enviarParaCortecloud() {
   btn.disabled = true;
   btn.textContent = "⏳ Preparando...";
 
+  const contexto = {
+    cliente: rev.cliente,
+    ambiente: rev.ambiente,
+    nome_xml: rev.nomeXml,
+    colunas: rev.colunas,
+    linhas: rev.linhas.map((l) => l.valores),
+  };
+
   try {
     const resp = await apiFetch("/api/cortecloud/preparar", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        cliente: rev.cliente,
-        ambiente: rev.ambiente,
-        nome_xml: rev.nomeXml,
+        ...contexto,
         fornecedores: fornecedores.length ? fornecedores : ["Cortecloud"],
-        colunas: rev.colunas,
-        linhas: rev.linhas.map((l) => l.valores),
       }),
     });
     const data = await resp.json().catch(() => ({}));
@@ -1070,7 +1261,7 @@ async function enviarParaCortecloud() {
       showToast(data.detail || "Erro ao preparar dados para o Cortecloud.", "error");
       return;
     }
-    await abrirModalCortecloud(data);
+    await abrirModalCortecloud(data, contexto);
   } catch (err) {
     showToast(err.message, "error");
   } finally {

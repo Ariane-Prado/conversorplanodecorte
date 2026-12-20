@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Conversor XML Promob / Start KNR — Online</title>
-  <link rel="stylesheet" href="/static/styles.css?v=2.1.0" />
+  <link rel="stylesheet" href="/static/styles.css?v=2.2.0" />
 </head>
 <body>
   <!-- Toast de notificações -->
@@ -110,6 +110,7 @@
             🏢 Empresas <span id="badge-pendentes" class="badge-count hidden">0</span>
           </button>
           <button class="nav-tab hidden" id="nav-tab-admin" data-tab="admin">👥 Usuários</button>
+          <button class="nav-tab hidden" id="nav-tab-cortecloud" data-tab="cortecloud">⚙️ Cortecloud</button>
         </nav>
       </div>
       <div class="topbar-right">
@@ -398,6 +399,74 @@
           </div>
         </div>
       </section>
+      <!-- ABA: CONFIGURAÇÃO API CORTECLOUD (GESTOR / SUPERADMIN) -->
+      <section id="tab-cortecloud" class="tab-panel hidden">
+        <div class="hero-row">
+          <div>
+            <h2>⚙️ Integração Direta API Cortecloud (HMAC-SHA256)</h2>
+            <p class="muted">
+              Configure as credenciais fornecidas pela Serrabits para enviar serviços direto via <code>POST /services</code>. A Secret Key fica salva apenas no servidor.
+            </p>
+          </div>
+          <button id="btn-testar-cc" type="button" class="btn btn-blue">🔌 Testar Conexão HMAC</button>
+        </div>
+
+        <div class="card">
+          <form id="form-cc-config" class="stack-md">
+            <div class="form-grid">
+              <div class="field">
+                <label for="cc-cfg-ambiente">Ambiente da API</label>
+                <select id="cc-cfg-ambiente">
+                  <option value="producao">Produção (apis.cortecloud.com.br)</option>
+                  <option value="homologacao">Homologação (apis.ccstg.com.br)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="cc-cfg-company">Código da Central (x-company-internal-code) *</label>
+                <input id="cc-cfg-company" type="text" placeholder="Ex: CENTRAL-01" />
+              </div>
+              <div class="field">
+                <label for="cc-cfg-apikey">API Key *</label>
+                <input id="cc-cfg-apikey" type="text" placeholder="Cole sua api key" />
+              </div>
+              <div class="field">
+                <label for="cc-cfg-secret">
+                  Secret Key * <span id="cc-secret-status" class="muted small"></span>
+                </label>
+                <input id="cc-cfg-secret" type="password" placeholder="Deixe vazio para manter a chave salva" />
+              </div>
+              <div class="field">
+                <label for="cc-cfg-prod">Linha de Produção (productionInternalCode) *</label>
+                <input id="cc-cfg-prod" type="text" placeholder="Ex: LINHA-1" />
+              </div>
+              <div class="field">
+                <label for="cc-cfg-carp-code">Código Interno Padrão do Marceneiro</label>
+                <input id="cc-cfg-carp-code" type="text" placeholder="Ex: CLI-9" />
+              </div>
+              <div class="field">
+                <label for="cc-cfg-carp-name">Nome Padrão do Marceneiro</label>
+                <input id="cc-cfg-carp-name" type="text" placeholder="Ex: Fulano Marceneiro" />
+              </div>
+              <div class="field">
+                <label for="cc-cfg-carp-email">E-mail Padrão do Marceneiro</label>
+                <input id="cc-cfg-carp-email" type="text" placeholder="marceneiro@empresa.com.br" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="cc-cfg-mapa">
+                De/Para de Materiais e Fitas (opcional — 1 por linha no formato: <code>Nome no XML = CODIGO_INTERNO</code>)
+              </label>
+              <textarea id="cc-cfg-mapa" class="cc-textarea" rows="5" placeholder="Branco Tx 15mm = MDF15BR&#10;Fita 0.45mm Branco = FT04BR"></textarea>
+            </div>
+
+            <div class="actions-bar">
+              <span class="muted small">Solicite suas credenciais HMAC em <strong>suporte@serrabits.com.br</strong></span>
+              <button type="submit" class="btn btn-primary btn-lg">💾 Salvar Configuração Cortecloud</button>
+            </div>
+          </form>
+        </div>
+      </section>
     </main>
 
     <footer class="app-footer">
@@ -433,10 +502,44 @@
   <div id="modal-cortecloud" class="modal-backdrop hidden">
     <div class="modal-card modal-card-lg">
       <div class="modal-header">
-        <h3>🚀 Pronto para colar no Cortecloud</h3>
+        <h3>🚀 Enviar para Cortecloud</h3>
         <button id="btn-close-cortecloud" class="btn-icon" aria-label="Fechar">✕</button>
       </div>
       <div class="stack-sm">
+        <!-- Seção API Direta (POST /services) -->
+        <div id="cc-api-section" class="canto-l-box hidden" style="margin-top:0;">
+          <h4>⚡ Envio Direto pela API (POST /services)</h4>
+          <p class="muted small">Cria o serviço automaticamente no Cortecloud sem precisar baixar nem colar nada.</p>
+          <form id="form-cc-direct" class="stack-sm mt-sm">
+            <div class="reg-grid-2">
+              <div class="field">
+                <label for="cc-send-pedido">Código do Pedido (opcional)</label>
+                <input id="cc-send-pedido" type="text" placeholder="Ex: PED-123" />
+              </div>
+              <div class="field">
+                <label for="cc-send-carp-code">Código do Marceneiro *</label>
+                <input id="cc-send-carp-code" type="text" required />
+              </div>
+              <div class="field">
+                <label for="cc-send-carp-name">Nome do Marceneiro *</label>
+                <input id="cc-send-carp-name" type="text" required />
+              </div>
+              <div class="field">
+                <label for="cc-send-carp-email">E-mail do Marceneiro *</label>
+                <input id="cc-send-carp-email" type="text" required />
+              </div>
+            </div>
+            <div id="cc-direct-result" class="alert hidden"></div>
+            <button id="btn-cc-enviar-api" type="submit" class="btn btn-primary btn-block">
+              ⚡ Enviar Direto pela API Cortecloud
+            </button>
+          </form>
+        </div>
+
+        <div id="cc-api-not-configured" class="muted small hidden">
+          💡 Quer envio 100% automático via API (<code>POST /services</code>)? Configure sua API Key e Secret Key HMAC na aba <strong>⚙️ Cortecloud</strong>.
+        </div>
+
         <div id="cc-status-msg" class="alert alert-success">
           ✅ Peças copiadas para a área de transferência!
         </div>
@@ -447,11 +550,12 @@
         </ol>
         <div class="field">
           <label for="cc-tsv-preview">Dados prontos (sem cabeçalho, separados por TAB)</label>
-          <textarea id="cc-tsv-preview" class="cc-textarea" rows="6" readonly></textarea>
+          <textarea id="cc-tsv-preview" class="cc-textarea" rows="5" readonly></textarea>
         </div>
         <div class="actions-bar mt-sm">
-          <button type="button" id="btn-cc-copiar" class="btn btn-outline">📋 Copiar novamente</button>
-          <a id="btn-cc-abrir" href="https://cortecloud.com.br" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
+          <button type="button" id="btn-cc-baixar-json" class="btn btn-primary">📥 Baixar Arquivo Cortecloud (.json)</button>
+          <button type="button" id="btn-cc-copiar" class="btn btn-outline">📋 Copiar TAB</button>
+          <a id="btn-cc-abrir" href="https://cortecloud.com.br" target="_blank" rel="noopener noreferrer" class="btn btn-blue">
             🌐 Abrir Cortecloud
           </a>
         </div>
@@ -459,6 +563,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=2.1.0"></script>
+  <script src="/static/app.js?v=2.2.0"></script>
 </body>
 </html>

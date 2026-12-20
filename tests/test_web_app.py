@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import atualizador  # noqa: E402
 import auth  # noqa: E402
+import cortecloud_client  # noqa: E402
 import database  # noqa: E402
 import web_app  # noqa: E402
 
@@ -346,6 +347,119 @@ class TestWebAppOnline(unittest.TestCase):
         "atualizador.urllib.request.urlopen", side_effect=OSError("sem rede")
     ):
       self.assertTrue(atualizador.obter_url_online_remota().startswith("https://"))
+
+  def test_cortecloud_hmac_vetores_oficiais_e_envio_direto_e_json(self):
+    # Vetores oficiais da documentação Serrabits / Cortecloud (sb_sk_exemplo)
+    sig_get = cortecloud_client.calcular_assinatura_hmac(
+        secret_key="sb_sk_exemplo",
+        method="GET",
+        path="/materials/boards",
+        query_pairs=[("limit", "10")],
+        host="api.example.com",
+        body=b"",
+    )
+    self.assertEqual(
+        sig_get,
+        "e2a240cea084ff4950cc78e1d48d6da563aae9f7935a8dfaa28c3672598ef344",
+    )
+
+    sig_post = cortecloud_client.calcular_assinatura_hmac(
+        secret_key="sb_sk_exemplo",
+        method="POST",
+        path="/services/123/production",
+        query_pairs=[],
+        host="api.example.com",
+        body=b'{"sellerEmail":"vendedor@example.com"}',
+    )
+    self.assertEqual(
+        sig_post,
+        "8ac32656f8233168640afaff2f7c6213e42dd0fb9cdbd3f81b2ae666cab94e2b",
+    )
+
+    # Configura Cortecloud e testa envio direto + JSON oficial
+    self.assertEqual(self._login("admin", "admin123").status_code, 200)
+    put_cfg = self.client.put(
+        "/api/cortecloud/config",
+        json={
+            "ambiente": "homologacao",
+            "api_key": "sb_ak_teste",
+            "secret_key": "sb_sk_exemplo",
+            "company_internal_code": "CENTRAL-1",
+            "production_internal_code": "LINHA-1",
+            "default_carpenter_email": "marceneiro@example.com",
+            "default_carpenter_name": "Fulano Marceneiro",
+            "default_carpenter_code": "CLI-9",
+            "mapa_materiais": {
+                "Branco Tx 15mm": "MDF15BR",
+                "Fita 0.45mm Branco": "FT04BR",
+            },
+        },
+    )
+    self.assertEqual(put_cfg.status_code, 200)
+    cfg_resp = self.client.get("/api/cortecloud/config").json()["config"]
+    self.assertTrue(cfg_resp["configurado"])
+    self.assertTrue(cfg_resp["tem_secret_key"])
+    self.assertNotIn("secret_key", cfg_resp)
+
+    colunas = [
+        "Quantidade", "Comprimento", "Largura", "Função",
+        "Fita C1", "Fita C2", "Fita L1", "Fita L2",
+        "Material", "Complemento", "Girar",
+    ]
+    linhas = [{
+        "Quantidade": 2,
+        "Comprimento": 800,
+        "Largura": 500,
+        "Função": "Base",
+        "Fita C1": "Fita 0.45mm Branco",
+        "Fita C2": "",
+        "Fita L1": "",
+        "Fita L2": "",
+        "Material": "Branco Tx 15mm",
+        "Complemento": "Balcão A",
+        "Girar": "NÃO",
+    }]
+
+    # Envio direto via POST /services (mockando a chamada HTTP externa)
+    with mock.patch(
+        "web_app.criar_servico_cortecloud", return_value=(202, {"id": 98765})
+    ) as mock_criar:
+      envio = self.client.post(
+          "/api/cortecloud/enviar-servico",
+          json={
+              "cliente": "Ana",
+              "ambiente": "Cozinha",
+              "nome_xml": "cozinha.xml",
+              "colunas": colunas,
+              "linhas": linhas,
+              "service_internal_code": "PED-123",
+          },
+      )
+    self.assertEqual(envio.status_code, 200)
+    self.assertEqual(envio.json()["cortecloud_service_id"], 98765)
+    payload_enviado = mock_criar.call_args.kwargs["payload"]
+    self.assertEqual(payload_enviado["parts"][0]["material"], {"internalCode": "MDF15BR"})
+    self.assertEqual(payload_enviado["parts"][0]["c1"], {"internalCode": "FT04BR"})
+    self.assertIsNone(payload_enviado["parts"][0]["c2"])
+
+    # Exportação de arquivo JSON oficial de importação do Cortecloud
+    exp_json = self.client.post(
+        "/api/cortecloud/exportar-json",
+        json={
+            "cliente": "Ana",
+            "ambiente": "Cozinha",
+            "nome_xml": "cozinha.xml",
+            "fornecedores": ["Cortecloud JSON"],
+            "colunas": colunas,
+            "linhas": linhas,
+        },
+    )
+    self.assertEqual(exp_json.status_code, 200)
+    body_json = exp_json.json()
+    self.assertEqual(len(body_json["parts"]), 1)
+    self.assertEqual(body_json["parts"][0]["material"], "Branco Tx 15mm")
+    self.assertEqual(body_json["parts"][0]["c1"], "Fita 0.45mm Branco")
+    self.assertIsNone(body_json["parts"][0]["machining"])
 
 
 if __name__ == "__main__":

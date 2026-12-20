@@ -114,6 +114,28 @@ class ProjetoHistorico(Base):
   usuario = relationship("User", back_populates="projetos")
 
 
+class CortecloudConfig(Base):
+  __tablename__ = "cortecloud_configs"
+
+  id = Column(Integer, primary_key=True, index=True)
+  empresa_id = Column(Integer, ForeignKey("empresas.id"), nullable=True, unique=True, index=True)
+  ambiente = Column(String(20), default="producao", nullable=False)
+  api_key = Column(String(255), default="", nullable=False)
+  secret_key = Column(String(255), default="", nullable=False)
+  company_internal_code = Column(String(120), default="", nullable=False)
+  production_internal_code = Column(String(120), default="", nullable=False)
+  default_carpenter_email = Column(String(160), default="", nullable=False)
+  default_carpenter_name = Column(String(160), default="", nullable=False)
+  default_carpenter_code = Column(String(120), default="", nullable=False)
+  mapa_materiais_json = Column(Text, default="{}", nullable=False)
+  updated_at = Column(
+      DateTime,
+      default=lambda: datetime.datetime.now(datetime.timezone.utc),
+      onupdate=lambda: datetime.datetime.now(datetime.timezone.utc),
+      nullable=False,
+  )
+
+
 def _migrar_schema_existente(target_engine) -> None:
   """Adiciona colunas multi-empresa em bancos já existentes (SQLite ou PostgreSQL)."""
   insp = inspect(target_engine)
