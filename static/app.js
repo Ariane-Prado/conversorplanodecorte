@@ -1,0 +1,1048 @@
+/* Conversor XML Promob / Start KNR — Frontend Web 100% Online */
+
+const state = {
+  meta: null,
+  usuario: null,
+  histEscopo: "todos",
+  arquivoXml: null,
+  cantoLModulos: [],
+  cantoLMargens: {}, // { nomeModulo: 0 | 50 | 100 }
+
+  // Estado da tela de revisão
+  revisao: {
+    cliente: "",
+    ambiente: "",
+    nomeXml: "",
+    colunas: [],
+    dicas: {},
+    limites: { comprimento: 2740, largura: 1840 },
+    linhas: [], // [{ id, valores, delta_fundo, delta_cf, fundoAplicado, cfAplicado }]
+    selecionadas: new Set(),
+    ultimaExclusao: null,
+    sortCol: null,
+    sortAsc: true,
+    filtro: "",
+    fornecedoresCompativeis: [],
+    fornecedoresSelecionados: new Set(),
+    excedenteCursor: -1,
+  },
+};
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+function showToast(msg, tipo = "info") {
+  const container = $("#toast-container");
+  const el = document.createElement("div");
+  el.className = `toast ${tipo}`;
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 4200);
+}
+
+async function apiFetch(url, options = {}) {
+  const resp = await fetch(url, {
+    credentials: "same-origin",
+    ...options,
+  });
+  if (resp.status === 401 && !url.includes("/api/auth/login")) {
+    exibirLogin();
+    throw new Error("Sessão expirada. Faça login novamente.");
+  }
+  return resp;
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function formatarData(iso) {
+  if (!iso) return "-";
+  try {
+    const d = new Date(iso.endsWith("Z") ? iso : iso + "Z");
+    return d.toLocaleString("pt-BR", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return iso;
+  }
+}
+
+function formatarMedida(v) {
+  const n = Number(v);
+  if (Number.isNaN(n)) return "-";
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+// --- Inicialização & Autenticação -----------------------------------------
+
+async function init() {
+  try {
+    const metaResp = await fetch("/api/meta");
+    if (metaResp.ok) {
+      state.meta = await metaResp.json();
+      $$(".app-version").forEach((el) => (el.textContent = `v${state.meta.versao}`));
+      preencherSelectFornecedores(state.meta.fornecedores || []);
+    }
+  } catch {
+    // fallback silencioso
+  }
+
+  vincularEventos();
+
+  try {
+    const resp = await fetch("/api/auth/me", { credentials: "same-origin" });
+    if (resp.ok) {
+      const data = await resp.json();
+      entrarNoApp(data.usuario);
+      return;
+    }
+  } catch {
+    // segue para login
+  }
+  exibirLogin();
+}
+
+function exibirLogin() {
+  state.usuario = null;
+  $("#app-shell").classList.add("hidden");
+  $("#view-login").classList.remove("hidden");
+  $("#login-password").value = "";
+  $("#login-username").focus();
+}
+
+function entrarNoApp(usuario) {
+  state.usuario = usuario;
+  $("#view-login").classList.add("hidden");
+  $("#app-shell").classList.remove("hidden");
+  $("#user-badge").textContent = `${usuario.nome} (${usuario.username})${usuario.is_admin ? " · Admin" : ""}`;
+  $("#nav-tab-admin").classList.toggle("hidden", !usuario.is_admin);
+  mudarAba("inicio");
+  carregarHistorico();
+}
+
+function preencherSelectFornecedores(lista) {
+  const sel = $("#cfg-fornecedor");
+  sel.innerHTML = "";
+  for (const f of lista) {
+    const opt = document.createElement("option");
+    opt.value = f;
+    opt.textContent = f;
+    sel.appendChild(opt);
+  }
+}
+
+function mudarAba(nome) {
+  $$(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === nome));
+  $$(".tab-panel").forEach((s) => s.classList.add("hidden"));
+  const alvo = $(`#tab-${nome}`);
+  if (alvo) alvo.classList.remove("hidden");
+
+  if (nome === "inicio") carregarHistorico();
+  if (nome === "admin" && state.usuario?.is_admin) carregarUsuariosAdmin();
+}
+
+// --- Eventos globais ------------------------------------------------------
+
+function vincularEventos() {
+  // Login
+  $("#form-login").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errBox = $("#login-error");
+    errBox.classList.add("hidden");
+    const btn = $("#btn-login");
+    btn.disabled = true;
+    btn.textContent = "Entrando...";
+    try {
+      const resp = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          username: $("#login-username").value.trim(),
+          password: $("#login-password").value,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        errBox.textContent = data.detail || "Falha no login.";
+        errBox.classList.remove("hidden");
+        return;
+      }
+      entrarNoApp(data.usuario);
+    } catch {
+      errBox.textContent = "Não foi possível conectar ao servidor.";
+      errBox.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Entrar";
+    }
+  });
+
+  // Logout
+  $("#btn-logout").addEventListener("click", async () => {
+    await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+    exibirLogin();
+  });
+
+  // Navegação
+  $$(".nav-tab").forEach((btn) =>
+    btn.addEventListener("click", () => mudarAba(btn.dataset.tab))
+  );
+  $("#btn-ir-novo").addEventListener("click", () => mudarAba("novo"));
+
+  // Alterar senha
+  const abrirModalSenha = () => {
+    $("#form-change-password").reset();
+    $("#modal-password").classList.remove("hidden");
+  };
+  const fecharModalSenha = () => $("#modal-password").classList.add("hidden");
+  $("#btn-open-password").addEventListener("click", abrirModalSenha);
+  $("#btn-close-password").addEventListener("click", fecharModalSenha);
+  $("#btn-cancel-password").addEventListener("click", fecharModalSenha);
+
+  $("#form-change-password").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const resp = await apiFetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          senha_atual: $("#pwd-atual").value,
+          nova_senha: $("#pwd-nova").value,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        showToast(data.detail || "Erro ao alterar senha.", "error");
+        return;
+      }
+      fecharModalSenha();
+      showToast("Senha alterada com sucesso!", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  // Histórico
+  $("#hist-escopo").addEventListener("click", (e) => {
+    const btn = e.target.closest(".seg-btn");
+    if (!btn) return;
+    state.histEscopo = btn.dataset.escopo;
+    $$("#hist-escopo .seg-btn").forEach((b) =>
+      b.classList.toggle("active", b === btn)
+    );
+    carregarHistorico();
+  });
+  let buscaTimer = null;
+  $("#hist-busca").addEventListener("input", () => {
+    clearTimeout(buscaTimer);
+    buscaTimer = setTimeout(carregarHistorico, 250);
+  });
+  $("#btn-hist-refresh").addEventListener("click", carregarHistorico);
+
+  // Upload XML (drag & drop + input)
+  const dropzone = $("#dropzone");
+  const inputXml = $("#input-xml");
+  inputXml.addEventListener("change", () => {
+    if (inputXml.files && inputXml.files[0]) {
+      selecionarArquivoXml(inputXml.files[0]);
+    }
+  });
+  dropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropzone.classList.add("dragover");
+  });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+  dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("dragover");
+    const file = e.dataTransfer?.files?.[0];
+    if (file) selecionarArquivoXml(file);
+  });
+
+  $("#btn-limpar-novo").addEventListener("click", limparNovoProjeto);
+  $("#btn-processar").addEventListener("click", processarParaRevisao);
+  $("#btn-voltar-config").addEventListener("click", () => {
+    $("#step-revisao").classList.add("hidden");
+    $("#step-config").classList.remove("hidden");
+  });
+
+  // Ferramentas de revisão
+  $("#btn-prox-excedente").addEventListener("click", irParaProximaExcedente);
+  $("#btn-excluir-sel").addEventListener("click", excluirSelecionadas);
+  $("#btn-desfazer-exc").addEventListener("click", desfazerExclusao);
+  $("#rev-filtro").addEventListener("input", (e) => {
+    state.revisao.filtro = e.target.value.trim().toLowerCase();
+    renderizarTabelaRevisao();
+  });
+  $("#chk-fundo-8mm").addEventListener("change", sincronizarAjustesRevisao);
+  $("#chk-cf-menos-3mm").addEventListener("change", sincronizarAjustesRevisao);
+  $("#btn-exportar-excel").addEventListener("click", exportarExcel);
+
+  // Admin usuários
+  $("#form-new-user").addEventListener("submit", criarUsuarioAdmin);
+}
+
+// --- Histórico ------------------------------------------------------------
+
+async function carregarHistorico() {
+  const tbody = $("#hist-tbody");
+  const params = new URLSearchParams({
+    escopo: state.histEscopo,
+    busca: $("#hist-busca").value.trim(),
+  });
+  try {
+    const resp = await apiFetch(`/api/historico?${params.toString()}`);
+    const data = await resp.json();
+    const projetos = data.projetos || [];
+    if (!projetos.length) {
+      tbody.innerHTML =
+        '<tr><td colspan="7" class="empty-cell">Nenhum projeto encontrado no histórico.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = projetos
+      .map((p) => {
+        const podeExcluir =
+          state.usuario?.is_admin || p.user_id === state.usuario?.id;
+        return `
+          <tr>
+            <td>
+              <strong>${escapeHtml(p.cliente)}</strong>
+              <div class="muted small">${escapeHtml(p.ambiente)}</div>
+            </td>
+            <td>${escapeHtml(p.nome_xml)}</td>
+            <td>${escapeHtml((p.fornecedores || []).join(", "))}</td>
+            <td>${p.total_pecas} pç (${p.total_linhas} linhas)</td>
+            <td>${escapeHtml(p.usuario_nome || p.usuario_username)}</td>
+            <td>${formatarData(p.created_at)}</td>
+            <td class="text-right">
+              <button class="btn btn-blue btn-sm" onclick="baixarHistorico(${p.id})">⬇️ Excel</button>
+              ${
+                podeExcluir
+                  ? `<button class="btn btn-danger-outline btn-sm" onclick="excluirHistorico(${p.id})">🗑️</button>`
+                  : ""
+              }
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+window.baixarHistorico = async function (id) {
+  try {
+    const resp = await apiFetch(`/api/historico/${id}/download`);
+    if (!resp.ok) {
+      const d = await resp.json().catch(() => ({}));
+      showToast(d.detail || "Erro ao baixar arquivo.", "error");
+      return;
+    }
+    await salvarBlobDeResposta(resp, `projeto_${id}.xlsx`);
+    showToast("Download iniciado!", "success");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+};
+
+window.excluirHistorico = async function (id) {
+  if (!confirm("Remover este projeto do histórico?")) return;
+  try {
+    const resp = await apiFetch(`/api/historico/${id}`, { method: "DELETE" });
+    if (!resp.ok) {
+      const d = await resp.json().catch(() => ({}));
+      showToast(d.detail || "Erro ao excluir projeto.", "error");
+      return;
+    }
+    showToast("Projeto removido do histórico.", "success");
+    carregarHistorico();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+};
+
+// --- Novo Projeto (Upload & Canto L) --------------------------------------
+
+function limparNovoProjeto() {
+  state.arquivoXml = null;
+  state.cantoLModulos = [];
+  state.cantoLMargens = {};
+  $("#input-xml").value = "";
+  $("#cfg-cliente").value = "";
+  $("#cfg-ambiente").value = "";
+  $("#cfg-agrupar").checked = false;
+  $("#dropzone").classList.remove("loaded");
+  $("#dropzone-title").textContent =
+    "Clique para selecionar ou arraste o arquivo XML aqui";
+  $("#dropzone-sub").textContent =
+    "Suporta arquivos .xml exportados do Promob / Start KNR";
+  $("#canto-l-section").classList.add("hidden");
+  $("#canto-l-list").innerHTML = "";
+  $("#btn-processar").disabled = true;
+}
+
+async function selecionarArquivoXml(file) {
+  state.arquivoXml = file;
+  $("#dropzone").classList.add("loaded");
+  $("#dropzone-title").textContent = `📄 ${file.name}`;
+  $("#dropzone-sub").textContent = "Analisando XML...";
+  $("#btn-processar").disabled = true;
+
+  const form = new FormData();
+  form.append("arquivo", file);
+
+  try {
+    const resp = await apiFetch("/api/xml/analisar", {
+      method: "POST",
+      body: form,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      showToast(data.detail || "Arquivo XML inválido.", "error");
+      limparNovoProjeto();
+      return;
+    }
+
+    if (data.cliente && !$("#cfg-cliente").value.trim()) {
+      $("#cfg-cliente").value = data.cliente;
+    }
+    if (data.ambiente && !$("#cfg-ambiente").value.trim()) {
+      $("#cfg-ambiente").value = data.ambiente;
+    }
+
+    state.cantoLModulos = data.modulos_canto_l || [];
+    state.cantoLMargens = {};
+    renderizarCantoL();
+
+    $("#dropzone-sub").textContent = `XML carregado (${(file.size / 1024).toFixed(1)} KB) — clique ou arraste outro para trocar`;
+    $("#btn-processar").disabled = false;
+  } catch (err) {
+    showToast(err.message, "error");
+    limparNovoProjeto();
+  }
+}
+
+function renderizarCantoL() {
+  const sec = $("#canto-l-section");
+  const list = $("#canto-l-list");
+  if (!state.cantoLModulos.length) {
+    sec.classList.add("hidden");
+    list.innerHTML = "";
+    return;
+  }
+
+  const opcoes = [0, ...(state.meta?.opcoes_margem_canto_l || [50, 100])];
+  list.innerHTML = "";
+
+  for (const mod of state.cantoLModulos) {
+    state.cantoLMargens[mod.nome] = 0;
+    const item = document.createElement("div");
+    item.className = "canto-l-item";
+
+    const info = document.createElement("div");
+    info.innerHTML = `
+      <strong>${escapeHtml(mod.nome)}</strong>
+      <div class="muted small">Medida do módulo: ${formatarMedida(mod.comprimento)} x ${formatarMedida(mod.largura)} mm</div>
+    `;
+
+    const seg = document.createElement("div");
+    seg.className = "segmented";
+    for (const mm of opcoes) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `seg-btn ${mm === 0 ? "active" : ""}`;
+      btn.textContent = mm === 0 ? "Medida Original" : `+${mm}mm`;
+      btn.addEventListener("click", () => {
+        state.cantoLMargens[mod.nome] = mm;
+        seg.querySelectorAll(".seg-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+      });
+      seg.appendChild(btn);
+    }
+
+    item.appendChild(info);
+    item.appendChild(seg);
+    list.appendChild(item);
+  }
+  sec.classList.remove("hidden");
+}
+
+async function processarParaRevisao() {
+  const cliente = $("#cfg-cliente").value.trim();
+  const ambiente = $("#cfg-ambiente").value.trim();
+  if (!state.arquivoXml) {
+    showToast("Selecione um arquivo XML primeiro.", "error");
+    return;
+  }
+  if (!cliente || !ambiente) {
+    showToast("Preencha o Cliente e o Ambiente antes de continuar.", "error");
+    return;
+  }
+
+  const btn = $("#btn-processar");
+  btn.disabled = true;
+  btn.textContent = "⏳ Processando XML...";
+
+  const margensFiltradas = {};
+  for (const [nome, mm] of Object.entries(state.cantoLMargens)) {
+    if (mm > 0) margensFiltradas[nome] = mm;
+  }
+
+  const form = new FormData();
+  form.append("arquivo", state.arquivoXml);
+  form.append("cliente", cliente);
+  form.append("ambiente", ambiente);
+  form.append("fornecedor", $("#cfg-fornecedor").value);
+  form.append("agrupar", $("#cfg-agrupar").checked ? "true" : "false");
+  form.append("modulos_terceirizados", JSON.stringify(margensFiltradas));
+
+  try {
+    const resp = await apiFetch("/api/xml/processar", {
+      method: "POST",
+      body: form,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      showToast(data.detail || "Erro ao processar XML.", "error");
+      return;
+    }
+    iniciarTelaRevisao(data);
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Revisar Peças e Exportar ➔";
+  }
+}
+
+// --- Tela de Revisão Interativa -------------------------------------------
+
+function iniciarTelaRevisao(data) {
+  const rev = state.revisao;
+  rev.cliente = data.cliente;
+  rev.ambiente = data.ambiente;
+  rev.nomeXml = data.nome_xml;
+  rev.colunas = data.colunas;
+  rev.dicas = data.dicas_colunas || {};
+  rev.limites = data.limites || { comprimento: 2740, largura: 1840 };
+  rev.linhas = (data.linhas || []).map((l) => ({
+    ...l,
+    fundoAplicado: false,
+    cfAplicado: false,
+  }));
+  rev.selecionadas = new Set();
+  rev.ultimaExclusao = null;
+  rev.sortCol = null;
+  rev.sortAsc = true;
+  rev.filtro = "";
+  rev.excedenteCursor = -1;
+  rev.fornecedoresCompativeis = data.fornecedores_compativeis || [data.fornecedor_inicial];
+  rev.fornecedoresSelecionados = new Set([data.fornecedor_inicial]);
+
+  $("#rev-cliente").textContent = rev.cliente;
+  $("#rev-ambiente").textContent = rev.ambiente;
+  $("#rev-xml").textContent = rev.nomeXml;
+  $("#rev-filtro").value = "";
+  $("#chk-fundo-8mm").checked = false;
+  $("#chk-cf-menos-3mm").checked = false;
+  $("#btn-desfazer-exc").disabled = true;
+
+  renderizarChipsFornecedores();
+  renderizarTabelaRevisao();
+
+  $("#step-config").classList.add("hidden");
+  $("#step-revisao").classList.remove("hidden");
+}
+
+function colunasDimensoes() {
+  const cols = state.revisao.colunas;
+  const colComp = cols.includes("COMP\n2750") ? "COMP\n2750" : "Comprimento";
+  const colLarg = cols.includes("LARG\n1840") ? "LARG\n1840" : "Largura";
+  return [colComp, colLarg];
+}
+
+function colunaQuantidade() {
+  return state.revisao.colunas.includes("QUANT") ? "QUANT" : "Quantidade";
+}
+
+function linhaEhExcedente(linha) {
+  const [colComp, colLarg] = colunasDimensoes();
+  const c = Number(linha.valores[colComp] || 0);
+  const l = Number(linha.valores[colLarg] || 0);
+  return c > state.revisao.limites.comprimento || l > state.revisao.limites.largura;
+}
+
+function linhasVisiveis() {
+  const rev = state.revisao;
+  if (!rev.filtro) return rev.linhas;
+  return rev.linhas.filter((l) =>
+    rev.colunas.some((c) =>
+      String(l.valores[c] ?? "").toLowerCase().includes(rev.filtro)
+    )
+  );
+}
+
+function renderizarTabelaRevisao() {
+  const rev = state.revisao;
+  const thead = $("#rev-thead");
+  const tbody = $("#rev-tbody");
+  const visiveis = linhasVisiveis();
+
+  const todasMarcadas =
+    visiveis.length > 0 && visiveis.every((l) => rev.selecionadas.has(l.id));
+
+  // Cabeçalho
+  let thHtml = `<tr><th style="width:38px;"><input id="chk-sel-all" type="checkbox" ${todasMarcadas ? "checked" : ""} title="Marcar ou desmarcar todas as linhas" /></th>`;
+  for (const col of rev.colunas) {
+    const dica = rev.dicas[col] || "Clique para ordenar";
+    const label = col.replaceAll("\n", " ");
+    const seta =
+      rev.sortCol === col ? (rev.sortAsc ? " ▲" : " ▼") : "";
+    thHtml += `<th class="sortable" data-col="${escapeHtml(col)}" title="${escapeHtml(label + ": " + dica)}">${escapeHtml(label)}${seta}</th>`;
+  }
+  thHtml += "</tr>";
+  thead.innerHTML = thHtml;
+
+  $("#chk-sel-all").addEventListener("change", (e) => {
+    if (e.target.checked) {
+      visiveis.forEach((l) => rev.selecionadas.add(l.id));
+    } else {
+      visiveis.forEach((l) => rev.selecionadas.delete(l.id));
+    }
+    renderizarTabelaRevisao();
+  });
+
+  thead.querySelectorAll("th.sortable").forEach((th) => {
+    th.addEventListener("click", () => ordenarRevisao(th.dataset.col));
+  });
+
+  // Corpo
+  let totalExcedentes = 0;
+  tbody.innerHTML = "";
+
+  if (!visiveis.length) {
+    tbody.innerHTML = `<tr><td colspan="${rev.colunas.length + 1}" class="empty-cell">Nenhuma peça exibida.</td></tr>`;
+  } else {
+    for (const linha of visiveis) {
+      const exc = linhaEhExcedente(linha);
+      if (exc) totalExcedentes++;
+      const tr = document.createElement("tr");
+      tr.dataset.rowId = String(linha.id);
+      if (exc) tr.classList.add("row-excedente");
+
+      const tdChk = document.createElement("td");
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.checked = rev.selecionadas.has(linha.id);
+      chk.addEventListener("change", () => {
+        if (chk.checked) rev.selecionadas.add(linha.id);
+        else rev.selecionadas.delete(linha.id);
+        atualizarContadoresRevisao();
+      });
+      tdChk.appendChild(chk);
+      tr.appendChild(tdChk);
+
+      for (const col of rev.colunas) {
+        const td = document.createElement("td");
+        td.className = "cell-editable";
+        td.textContent = linha.valores[col] ?? "";
+        td.addEventListener("dblclick", () => iniciarEdicaoCelula(td, linha, col));
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+  }
+
+  const alerta = $("#rev-alerta-excedentes");
+  if (totalExcedentes > 0) {
+    alerta.textContent = `⚠️ ATENÇÃO: Há ${totalExcedentes} peça(s) destacada(s) em vermelho que ultrapassam o tamanho máximo da chapa (${Math.trunc(rev.limites.comprimento)}x${Math.trunc(rev.limites.largura)}mm)!`;
+    alerta.classList.remove("hidden");
+  } else {
+    alerta.classList.add("hidden");
+  }
+
+  atualizarContadoresRevisao();
+}
+
+function atualizarContadoresRevisao() {
+  const rev = state.revisao;
+  const colQtd = colunaQuantidade();
+  let totalPecas = 0;
+  let totalSelPecas = 0;
+
+  for (const l of rev.linhas) {
+    const q = parseInt(l.valores[colQtd], 10) || 0;
+    totalPecas += q;
+    if (rev.selecionadas.has(l.id)) totalSelPecas += q;
+  }
+
+  $("#rev-total-pecas").textContent = `📦 Total: ${totalPecas} peça(s) · ${rev.linhas.length} linha(s)`;
+
+  const badgeSel = $("#rev-selecionadas");
+  if (rev.selecionadas.size > 0) {
+    badgeSel.textContent = `☑️ Selecionadas: ${rev.selecionadas.size} linha(s) / ${totalSelPecas} peça(s)`;
+    badgeSel.classList.remove("hidden");
+  } else {
+    badgeSel.classList.add("hidden");
+  }
+  $("#btn-excluir-sel").disabled = rev.selecionadas.size === 0;
+}
+
+function ordenarRevisao(col) {
+  const rev = state.revisao;
+  if (rev.sortCol === col) rev.sortAsc = !rev.sortAsc;
+  else {
+    rev.sortCol = col;
+    rev.sortAsc = true;
+  }
+  const dir = rev.sortAsc ? 1 : -1;
+  rev.linhas.sort((a, b) => {
+    const va = a.valores[col];
+    const vb = b.valores[col];
+    const na = Number(va);
+    const nb = Number(vb);
+    if (!Number.isNaN(na) && !Number.isNaN(nb) && va !== "" && vb !== "") {
+      return (na - nb) * dir;
+    }
+    return String(va ?? "").localeCompare(String(vb ?? ""), "pt-BR", { sensitivity: "base" }) * dir;
+  });
+  renderizarTabelaRevisao();
+}
+
+function iniciarEdicaoCelula(td, linha, col) {
+  if (td.querySelector("input")) return;
+  const valorOriginal = linha.valores[col] ?? "";
+  const eraNumero = typeof valorOriginal === "number";
+
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "cell-input";
+  input.value = String(valorOriginal);
+  td.textContent = "";
+  td.appendChild(input);
+  input.focus();
+  input.select();
+
+  let finalizado = false;
+  const salvar = () => {
+    if (finalizado) return;
+    finalizado = true;
+    const texto = input.value.trim();
+    if (texto === "" && eraNumero) {
+      renderizarTabelaRevisao();
+      return;
+    }
+    if (eraNumero) {
+      const num = Number(texto.replace(",", "."));
+      if (Number.isNaN(num)) {
+        showToast(`'${texto}' não é um número válido para '${col}'.`, "error");
+        renderizarTabelaRevisao();
+        return;
+      }
+      linha.valores[col] = Number.isInteger(valorOriginal) && Number.isInteger(num) ? num : num;
+    } else {
+      linha.valores[col] = texto;
+    }
+    renderizarTabelaRevisao();
+  };
+
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") salvar();
+    if (e.key === "Escape") {
+      finalizado = true;
+      renderizarTabelaRevisao();
+    }
+  });
+  input.addEventListener("blur", salvar);
+}
+
+function irParaProximaExcedente() {
+  const excedentes = $$("#rev-tbody tr.row-excedente");
+  if (!excedentes.length) {
+    showToast("Não há peças que ultrapassem o tamanho máximo da chapa.", "info");
+    return;
+  }
+  $$("#rev-tbody tr.row-highlight").forEach((r) => r.classList.remove("row-highlight"));
+  state.revisao.excedenteCursor = (state.revisao.excedenteCursor + 1) % excedentes.length;
+  const alvo = excedentes[state.revisao.excedenteCursor];
+  alvo.classList.add("row-highlight");
+  alvo.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function excluirSelecionadas() {
+  const rev = state.revisao;
+  if (!rev.selecionadas.size) return;
+  if (!confirm(`Excluir ${rev.selecionadas.size} peça(s) selecionada(s) da exportação?`)) {
+    return;
+  }
+  rev.ultimaExclusao = rev.linhas.filter((l) => rev.selecionadas.has(l.id));
+  rev.linhas = rev.linhas.filter((l) => !rev.selecionadas.has(l.id));
+  rev.selecionadas.clear();
+  $("#btn-desfazer-exc").disabled = false;
+  renderizarTabelaRevisao();
+}
+
+function desfazerExclusao() {
+  const rev = state.revisao;
+  if (!rev.ultimaExclusao || !rev.ultimaExclusao.length) return;
+  rev.linhas = [...rev.linhas, ...rev.ultimaExclusao].sort((a, b) => a.id - b.id);
+  rev.ultimaExclusao = null;
+  $("#btn-desfazer-exc").disabled = true;
+  sincronizarAjustesRevisao();
+}
+
+function somarDimensoes(linha, dComp, dLarg) {
+  const [colComp, colLarg] = colunasDimensoes();
+  if (dComp) {
+    const novo = Math.round((Number(linha.valores[colComp] || 0) + dComp) * 10000) / 10000;
+    linha.valores[colComp] = novo;
+  }
+  if (dLarg) {
+    const novo = Math.round((Number(linha.valores[colLarg] || 0) + dLarg) * 10000) / 10000;
+    linha.valores[colLarg] = novo;
+  }
+}
+
+function sincronizarAjustesRevisao() {
+  const fundoAtivo = $("#chk-fundo-8mm").checked;
+  const cfAtivo = $("#chk-cf-menos-3mm").checked;
+
+  for (const linha of state.revisao.linhas) {
+    const [dfC, dfL] = linha.delta_fundo || [0, 0];
+    if (dfC || dfL) {
+      if (fundoAtivo && !linha.fundoAplicado) {
+        somarDimensoes(linha, dfC, dfL);
+        linha.fundoAplicado = true;
+      } else if (!fundoAtivo && linha.fundoAplicado) {
+        somarDimensoes(linha, -dfC, -dfL);
+        linha.fundoAplicado = false;
+      }
+    }
+
+    const [cfC, cfL] = linha.delta_cf || [0, 0];
+    if (cfC || cfL) {
+      if (cfAtivo && !linha.cfAplicado) {
+        somarDimensoes(linha, cfC, cfL);
+        linha.cfAplicado = true;
+      } else if (!cfAtivo && linha.cfAplicado) {
+        somarDimensoes(linha, -cfC, -cfL);
+        linha.cfAplicado = false;
+      }
+    }
+  }
+  renderizarTabelaRevisao();
+}
+
+function renderizarChipsFornecedores() {
+  const rev = state.revisao;
+  const container = $("#rev-chips-fornecedores");
+  container.innerHTML = "";
+  for (const forn of rev.fornecedoresCompativeis) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = `chip ${rev.fornecedoresSelecionados.has(forn) ? "selected" : ""}`;
+    chip.textContent = forn;
+    chip.addEventListener("click", () => {
+      if (rev.fornecedoresSelecionados.has(forn)) {
+        rev.fornecedoresSelecionados.delete(forn);
+      } else {
+        rev.fornecedoresSelecionados.add(forn);
+      }
+      chip.classList.toggle("selected", rev.fornecedoresSelecionados.has(forn));
+    });
+    container.appendChild(chip);
+  }
+}
+
+async function salvarBlobDeResposta(resp, fallbackName) {
+  const blob = await resp.blob();
+  const xFile = resp.headers.get("X-Filename");
+  const filename = xFile ? decodeURIComponent(xFile) : fallbackName;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+async function exportarExcel() {
+  const rev = state.revisao;
+  if (!rev.linhas.length) {
+    showToast("Mantenha pelo menos uma peça antes de exportar.", "error");
+    return;
+  }
+  const fornecedores = Array.from(rev.fornecedoresSelecionados);
+  if (!fornecedores.length) {
+    showToast("Selecione ao menos uma fábrica em 'Exportar para:'.", "error");
+    return;
+  }
+
+  const btn = $("#btn-exportar-excel");
+  btn.disabled = true;
+  btn.textContent = "⏳ Gerando Excel...";
+
+  try {
+    const resp = await apiFetch("/api/exportar", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        cliente: rev.cliente,
+        ambiente: rev.ambiente,
+        nome_xml: rev.nomeXml,
+        fornecedores,
+        colunas: rev.colunas,
+        linhas: rev.linhas.map((l) => l.valores),
+      }),
+    });
+    if (!resp.ok) {
+      const d = await resp.json().catch(() => ({}));
+      showToast(d.detail || "Erro ao exportar Excel.", "error");
+      return;
+    }
+
+    await salvarBlobDeResposta(resp, "plano_de_corte.xlsx");
+    showToast("Excel exportado e salvo no histórico do servidor!", "success");
+    $("#step-revisao").classList.add("hidden");
+    $("#step-config").classList.remove("hidden");
+    limparNovoProjeto();
+    mudarAba("inicio");
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "💾 Exportar e Baixar Excel";
+  }
+}
+
+// --- Administração de Usuários --------------------------------------------
+
+async function carregarUsuariosAdmin() {
+  const tbody = $("#admin-users-tbody");
+  try {
+    const resp = await apiFetch("/api/admin/users");
+    const data = await resp.json();
+    const usuarios = data.usuarios || [];
+    tbody.innerHTML = usuarios
+      .map((u) => {
+        const ehProprio = u.id === state.usuario?.id;
+        return `
+          <tr>
+            <td><strong>${escapeHtml(u.nome)}</strong></td>
+            <td>${escapeHtml(u.username)}</td>
+            <td>${u.is_admin ? "Admin" : "Usuário"}</td>
+            <td><span class="pill ${u.ativo ? "pill-ok" : "pill-off"}">${u.ativo ? "Ativo" : "Inativo"}</span></td>
+            <td class="text-right">
+              <button class="btn btn-outline btn-sm" onclick="resetarSenhaUsuario(${u.id}, '${escapeHtml(u.username)}')">🔑 Senha</button>
+              ${
+                ehProprio
+                  ? ""
+                  : `<button class="btn btn-outline btn-sm" onclick="alternarAtivoUsuario(${u.id}, ${!u.ativo})">${u.ativo ? "Desativar" : "Ativar"}</button>
+                     <button class="btn btn-danger-outline btn-sm" onclick="excluirUsuarioAdmin(${u.id}, '${escapeHtml(u.username)}')">🗑️</button>`
+              }
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+async function criarUsuarioAdmin(e) {
+  e.preventDefault();
+  try {
+    const resp = await apiFetch("/api/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        nome: $("#new-user-nome").value.trim(),
+        username: $("#new-user-login").value.trim(),
+        password: $("#new-user-pass").value,
+        is_admin: $("#new-user-admin").checked,
+      }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      showToast(data.detail || "Erro ao criar usuário.", "error");
+      return;
+    }
+    $("#form-new-user").reset();
+    showToast(`Usuário '${data.usuario.username}' criado!`, "success");
+    carregarUsuariosAdmin();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+window.alternarAtivoUsuario = async function (id, novoAtivo) {
+  try {
+    const resp = await apiFetch(`/api/admin/users/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ativo: novoAtivo }),
+    });
+    if (!resp.ok) {
+      const d = await resp.json().catch(() => ({}));
+      showToast(d.detail || "Erro ao atualizar usuário.", "error");
+      return;
+    }
+    showToast("Status atualizado.", "success");
+    carregarUsuariosAdmin();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+};
+
+window.resetarSenhaUsuario = async function (id, username) {
+  const nova = prompt(`Digite a nova senha para '${username}' (mínimo 4 caracteres):`);
+  if (!nova || nova.trim().length < 4) return;
+  try {
+    const resp = await apiFetch(`/api/admin/users/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: nova.trim() }),
+    });
+    if (!resp.ok) {
+      const d = await resp.json().catch(() => ({}));
+      showToast(d.detail || "Erro ao alterar senha.", "error");
+      return;
+    }
+    showToast(`Senha de '${username}' atualizada!`, "success");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+};
+
+window.excluirUsuarioAdmin = async function (id, username) {
+  if (!confirm(`Excluir permanentemente o usuário '${username}' e seus projetos?`)) return;
+  try {
+    const resp = await apiFetch(`/api/admin/users/${id}`, { method: "DELETE" });
+    if (!resp.ok) {
+      const d = await resp.json().catch(() => ({}));
+      showToast(d.detail || "Erro ao excluir usuário.", "error");
+      return;
+    }
+    showToast(`Usuário '${username}' excluído.`, "success");
+    carregarUsuariosAdmin();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+};
+
+document.addEventListener("DOMContentLoaded", init);

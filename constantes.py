@@ -12,11 +12,12 @@ COR_FUNDO_INPUT = "#2B2B2B"
 COR_BORDA_INPUT = "#444444"
 COR_FOCO_INPUT = "#2980b9"
 
-VERSAO_ATUAL = "1.3.2"
+VERSAO_ATUAL = "2.0.0"
 URL_VERSAO_REMOTA = (
     "https://raw.githubusercontent.com/Ariane-Prado/conversorplanodecorte"
     "/main/versao.json"
 )
+URL_SISTEMA_ONLINE = "https://conversorplanodecorte.onrender.com"
 
 LIMITE_MAX_COMPRIMENTO = 2740.0
 LIMITE_MAX_LARGURA = 1840.0

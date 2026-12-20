@@ -8,7 +8,7 @@ import sys
 import tempfile
 import urllib.request
 
-from constantes import URL_VERSAO_REMOTA, VERSAO_ATUAL
+from constantes import URL_SISTEMA_ONLINE, URL_VERSAO_REMOTA, VERSAO_ATUAL
 
 
 def obter_caminho_base() -> str:
@@ -78,6 +78,20 @@ def verificar_nova_versao():
   except Exception as e:
     print(f"Aviso: falha ao verificar atualização: {e}")
     return None
+
+
+def obter_url_online_remota() -> str:
+  """Consulta o link atual da versão web no versao.json (com fallback local)."""
+  urllib_mod, _, url_remota = _obter_contexto_app()
+  try:
+    with urllib_mod.request.urlopen(url_remota, timeout=5) as resp:
+      dados = json.loads(resp.read().decode("utf-8"))
+    url_online = str(dados.get("url_online", "")).strip()
+    if url_online.startswith(("http://", "https://")):
+      return url_online
+  except Exception:
+    pass
+  return os.getenv("URL_SISTEMA_ONLINE", URL_SISTEMA_ONLINE).strip() or URL_SISTEMA_ONLINE
 
 
 def baixar_atualizacao(url_download: str, destino: str, progresso_callback=None):

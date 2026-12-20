@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Conversor XML Promob / Start KNR — Online</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Toast de notificações -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- TELA DE LOGIN -->
+  <main id="view-login" class="login-screen hidden">
+    <div class="login-card">
+      <div class="login-badge">🌐 Versão 100% Online</div>
+      <h1>Conversor XML Promob / Start KNR</h1>
+      <p class="subtitle">Gere planos de corte prontos para fábrica diretamente no navegador.</p>
+
+      <form id="form-login" class="stack-md">
+        <div class="field">
+          <label for="login-username">Usuário</label>
+          <input id="login-username" type="text" autocomplete="username" placeholder="Digite seu usuário" required />
+        </div>
+        <div class="field">
+          <label for="login-password">Senha</label>
+          <input id="login-password" type="password" autocomplete="current-password" placeholder="Digite sua senha" required />
+        </div>
+        <div id="login-error" class="alert alert-error hidden"></div>
+        <button id="btn-login" type="submit" class="btn btn-primary btn-lg btn-block">Entrar</button>
+      </form>
+
+      <footer class="login-footer">
+        Desenvolvido por Ariane Prado · <span class="app-version">v2.0.0</span>
+      </footer>
+    </div>
+  </main>
+
+  <!-- SHELL PRINCIPAL AUTENTICADO -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-icon">📐</span>
+          <div>
+            <div class="brand-title">Conversor XML Promob</div>
+            <div class="brand-sub">Plano de Corte Online</div>
+          </div>
+        </div>
+        <nav class="nav-tabs">
+          <button class="nav-tab active" data-tab="inicio">📋 Histórico</button>
+          <button class="nav-tab" data-tab="novo">➕ Novo Projeto</button>
+          <button class="nav-tab hidden" id="nav-tab-admin" data-tab="admin">👥 Usuários</button>
+        </nav>
+      </div>
+      <div class="topbar-right">
+        <span id="user-badge" class="user-badge"></span>
+        <button id="btn-open-password" class="btn btn-ghost btn-sm" title="Alterar minha senha">🔑 Senha</button>
+        <button id="btn-logout" class="btn btn-ghost btn-sm" title="Sair do sistema">Sair</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- ABA: INÍCIO / HISTÓRICO -->
+      <section id="tab-inicio" class="tab-panel">
+        <div class="hero-row">
+          <div>
+            <h2>Histórico de Projetos</h2>
+            <p class="muted">Todos os planos de corte convertidos ficam salvos no servidor para consulta e download.</p>
+          </div>
+          <button id="btn-ir-novo" class="btn btn-primary btn-lg">➕ Criar Novo Projeto</button>
+        </div>
+
+        <div class="card">
+          <div class="toolbar-row">
+            <input id="hist-busca" type="search" class="input-search" placeholder="🔍 Buscar por cliente, ambiente ou arquivo XML..." />
+            <div class="segmented" id="hist-escopo">
+              <button type="button" class="seg-btn active" data-escopo="todos">Todos os projetos</button>
+              <button type="button" class="seg-btn" data-escopo="meus">Meus projetos</button>
+            </div>
+            <button id="btn-hist-refresh" class="btn btn-outline btn-sm">🔄 Atualizar</button>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Cliente / Ambiente</th>
+                  <th>Arquivo XML</th>
+                  <th>Fábrica(s)</th>
+                  <th>Peças</th>
+                  <th>Usuário</th>
+                  <th>Data</th>
+                  <th class="text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody id="hist-tbody">
+                <tr><td colspan="7" class="empty-cell">Carregando histórico...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA: NOVO PROJETO & REVISÃO -->
+      <section id="tab-novo" class="tab-panel hidden">
+        <!-- Etapa 1: Upload e Configuração -->
+        <div id="step-config" class="config-layout">
+          <div class="card">
+            <div class="card-header">
+              <h2>1. Enviar Arquivo XML</h2>
+              <p class="muted">Arraste o arquivo XML do Promob / Start KNR ou clique para selecionar.</p>
+            </div>
+
+            <label id="dropzone" class="dropzone" for="input-xml">
+              <input id="input-xml" type="file" accept=".xml,text/xml,application/xml" hidden />
+              <div class="dropzone-icon">📄</div>
+              <div id="dropzone-title" class="dropzone-title">Clique para selecionar ou arraste o arquivo XML aqui</div>
+              <div id="dropzone-sub" class="dropzone-sub">Suporta arquivos .xml exportados do Promob / Start KNR</div>
+            </label>
+
+            <div class="form-grid mt-md">
+              <div class="field">
+                <label for="cfg-cliente">Cliente *</label>
+                <input id="cfg-cliente" type="text" placeholder="Ex: João Silva" required />
+              </div>
+              <div class="field">
+                <label for="cfg-ambiente">Ambiente *</label>
+                <input id="cfg-ambiente" type="text" placeholder="Ex: Cozinha" required />
+              </div>
+              <div class="field">
+                <label for="cfg-fornecedor">
+                  Formato Inicial de Fábrica
+                  <span class="info-tip" title="Teletintas, Madefer, Tobias e TMKCloud usam a mesma planilha e podem ser exportadas juntas na revisão. TMKPlanilha usa um formato de colunas próprio.">ⓘ</span>
+                </label>
+                <select id="cfg-fornecedor"></select>
+              </div>
+              <div class="field field-checkbox">
+                <label class="checkbox-label">
+                  <input id="cfg-agrupar" type="checkbox" />
+                  <span>Agrupar peças iguais (soma quantidades)</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Card dinâmico para Módulos Canto L (aparece se encontrados no XML) -->
+            <div id="canto-l-section" class="canto-l-box hidden">
+              <div class="canto-l-header">
+                <h3>📐 Módulos de Canto L encontrados</h3>
+                <p class="muted">
+                  Escolha se cada módulo mantém a medida original ou soma margem extra (+50mm / +100mm) nas peças de Base, Tampo e Prateleira.
+                </p>
+              </div>
+              <div id="canto-l-list" class="canto-l-list"></div>
+            </div>
+
+            <div class="actions-bar mt-md">
+              <button id="btn-limpar-novo" type="button" class="btn btn-outline">Limpar</button>
+              <button id="btn-processar" type="button" class="btn btn-primary btn-lg" disabled>
+                Revisar Peças e Exportar ➔
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Etapa 2: Revisão de Peças -->
+        <div id="step-revisao" class="hidden">
+          <div class="context-banner">
+            <div class="context-info">
+              <span><strong>Cliente:</strong> <span id="rev-cliente">-</span></span>
+              <span class="sep">|</span>
+              <span><strong>Ambiente:</strong> <span id="rev-ambiente">-</span></span>
+              <span class="sep">|</span>
+              <span><strong>XML:</strong> <span id="rev-xml">-</span></span>
+            </div>
+            <button id="btn-voltar-config" type="button" class="btn btn-outline btn-sm">⬅️ Voltar à Configuração</button>
+          </div>
+
+          <div class="card">
+            <div class="rev-top">
+              <div>
+                <h2>✏️ Revisão de Peças</h2>
+                <p class="muted small">
+                  Dê dois cliques numa célula para editar direto na tabela (Enter confirma, Esc cancela). Clique no cabeçalho para ordenar e passe o mouse para ver a dica da coluna.
+                </p>
+              </div>
+              <div class="rev-counters">
+                <span id="rev-total-pecas" class="pill pill-neutral">📦 0 peças</span>
+                <span id="rev-selecionadas" class="pill pill-info hidden"></span>
+              </div>
+            </div>
+
+            <div id="rev-alerta-excedentes" class="alert alert-error hidden"></div>
+
+            <!-- Barra de ferramentas -->
+            <div class="rev-toolbar">
+              <div class="rev-tools-left">
+                <button id="btn-prox-excedente" type="button" class="btn btn-warn-outline btn-sm">⚠️ Próxima Excedente</button>
+                <button id="btn-excluir-sel" type="button" class="btn btn-danger-outline btn-sm" disabled>🗑️ Excluir Selecionadas</button>
+                <button id="btn-desfazer-exc" type="button" class="btn btn-outline btn-sm" disabled>↩️ Desfazer Exclusão</button>
+              </div>
+              <div class="rev-tools-right">
+                <input id="rev-filtro" type="search" class="input-search input-search-sm" placeholder="Filtrar tabela..." />
+              </div>
+            </div>
+
+            <!-- Ajustes rápidos de conferência -->
+            <div class="ajustes-bar">
+              <span class="ajustes-title">🔧 Ajustes de Conferência:</span>
+              <label class="checkbox-label" title="Passa o avanço do Fundo 6mm de 5mm para 8mm de cada lado (+6mm no total): soma +6mm nas duas medidas em armários com base e chapéu e +6mm na largura em balcões inferiores e gavetas.">
+                <input id="chk-fundo-8mm" type="checkbox" />
+                <span>Avanço Fundo 6mm p/ 8mm de cada lado (+6mm)</span>
+              </label>
+              <label class="checkbox-label" title="Reduz 3mm na altura (menor medida) de todas as peças de Contra Frente / Contra Fundo de Gaveta.">
+                <input id="chk-cf-menos-3mm" type="checkbox" />
+                <span>Reduzir Contra Frente / Contra Fundo 3mm na altura (-3mm)</span>
+              </label>
+            </div>
+
+            <!-- Tabela interativa de revisão -->
+            <div class="table-wrap table-wrap-revisao">
+              <table id="rev-table" class="data-table rev-table">
+                <thead id="rev-thead"></thead>
+                <tbody id="rev-tbody"></tbody>
+              </table>
+            </div>
+
+            <!-- Rodapé de exportação -->
+            <div class="export-footer">
+              <div class="export-fornecedores">
+                <span class="export-label">💾 Exportar para:</span>
+                <div id="rev-chips-fornecedores" class="chips-group"></div>
+              </div>
+              <button id="btn-exportar-excel" type="button" class="btn btn-primary btn-lg">
+                💾 Exportar e Baixar Excel
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA: ADMINISTRAÇÃO DE USUÁRIOS -->
+      <section id="tab-admin" class="tab-panel hidden">
+        <div class="hero-row">
+          <div>
+            <h2>Gerenciamento de Usuários</h2>
+            <p class="muted">Cadastre quem tem permissão para acessar o sistema online.</p>
+          </div>
+        </div>
+
+        <div class="admin-grid">
+          <div class="card">
+            <h3>➕ Novo Usuário</h3>
+            <form id="form-new-user" class="stack-sm mt-sm">
+              <div class="field">
+                <label for="new-user-nome">Nome completo</label>
+                <input id="new-user-nome" type="text" placeholder="Ex: Maria Souza" required />
+              </div>
+              <div class="field">
+                <label for="new-user-login">Usuário (login)</label>
+                <input id="new-user-login" type="text" placeholder="Ex: maria" required />
+              </div>
+              <div class="field">
+                <label for="new-user-pass">Senha inicial</label>
+                <input id="new-user-pass" type="password" minlength="4" placeholder="Mínimo 4 caracteres" required />
+              </div>
+              <label class="checkbox-label">
+                <input id="new-user-admin" type="checkbox" />
+                <span>Perfil de Administrador</span>
+              </label>
+              <button type="submit" class="btn btn-primary">Criar Usuário</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3>👥 Usuários Cadastrados</h3>
+            <div class="table-wrap mt-sm">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Nome</th>
+                    <th>Login</th>
+                    <th>Perfil</th>
+                    <th>Status</th>
+                    <th class="text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-users-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      Desenvolvido por Ariane Prado · <span class="app-version">v2.0.0</span> · Sistema 100% Online
+    </footer>
+  </div>
+
+  <!-- MODAL ALTERAR SENHA -->
+  <div id="modal-password" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>🔑 Alterar Senha</h3>
+        <button id="btn-close-password" class="btn-icon" aria-label="Fechar">✕</button>
+      </div>
+      <form id="form-change-password" class="stack-sm">
+        <div class="field">
+          <label for="pwd-atual">Senha atual</label>
+          <input id="pwd-atual" type="password" required />
+        </div>
+        <div class="field">
+          <label for="pwd-nova">Nova senha</label>
+          <input id="pwd-nova" type="password" minlength="4" required />
+        </div>
+        <div class="actions-bar mt-sm">
+          <button type="button" id="btn-cancel-password" class="btn btn-outline">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar Senha</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -10,6 +10,9 @@ __pycache__/
 # Dados locais gerados em tempo de execução (contém dados de clientes)
 historico_recentes.json
 config_app.json
+conversor_online.db
+*.db
+.env
 
 # Saídas de exemplo
 Output/
