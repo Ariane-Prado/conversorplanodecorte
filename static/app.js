@@ -403,6 +403,19 @@ function vincularEventos() {
   $("#btn-close-cortecloud").addEventListener("click", () =>
     $("#modal-cortecloud").classList.add("hidden")
   );
+  // Fechar modais ao clicar fora ou apertar ESC
+  ["#modal-password", "#modal-cortecloud"].forEach((sel) => {
+    const el = $(sel);
+    el.addEventListener("click", (e) => {
+      if (e.target === el) el.classList.add("hidden");
+    });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      $("#modal-password").classList.add("hidden");
+      $("#modal-cortecloud").classList.add("hidden");
+    }
+  });
   $("#btn-cc-copiar").addEventListener("click", async () => {
     const tsv = $("#cc-tsv-preview").value;
     const copiou = await copiarTexto(tsv);
