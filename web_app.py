@@ -1111,6 +1111,7 @@ def baixar_json_historico_cortecloud(
 def listar_historico(
     escopo: str = "todos",
     busca: str = "",
+    empresa_id: int | None = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1118,6 +1119,11 @@ def listar_historico(
   # Isolamento por empresa: usuários de empresa só enxergam projetos da própria empresa
   if not eh_superadmin(user):
     query = query.filter(ProjetoHistorico.empresa_id == user.empresa_id)
+  elif empresa_id is not None:
+    if empresa_id == 0:
+      query = query.filter(ProjetoHistorico.empresa_id == None)  # noqa: E711
+    else:
+      query = query.filter(ProjetoHistorico.empresa_id == empresa_id)
 
   if escopo == "meus":
     query = query.filter(ProjetoHistorico.user_id == user.id)

@@ -200,8 +200,12 @@ class TestWebAppOnline(unittest.TestCase):
     self.client.post("/api/auth/logout")
 
     self.assertEqual(self._login("maria@beta.com.br", "senha1234").status_code, 200)
-    # Histórico da Empresa B deve vir vazio (isolado da Empresa A)
+    # Histórico da Empresa B deve vir vazio (isolado da Empresa A, mesmo passando empresa_id)
     self.assertEqual(len(self.client.get("/api/historico").json()["projetos"]), 0)
+    self.assertEqual(
+        len(self.client.get(f"/api/historico?empresa_id={emp_a_id}").json()["projetos"]),
+        0,
+    )
     # Tentativa de baixar ou excluir projeto da Empresa A -> 403
     self.assertEqual(
         self.client.get(f"/api/historico/{proj_alfa_id}/download").status_code, 403
@@ -216,8 +220,14 @@ class TestWebAppOnline(unittest.TestCase):
     )
     self.client.post("/api/auth/logout")
 
-    # 5. Superadmin suspende Empresa A -> login da Empresa A é bloqueado
+    # 5. Superadmin consegue filtrar histórico por empresa e suspender Empresa A
     self._login("admin", "admin123")
+    hist_emp_a = self.client.get(f"/api/historico?empresa_id={emp_a_id}").json()["projetos"]
+    self.assertEqual(len(hist_emp_a), 1)
+    self.assertEqual(hist_emp_a[0]["empresa_nome"], "Marcenaria Alfa")
+    hist_emp_b = self.client.get(f"/api/historico?empresa_id={emp_b_id}").json()["projetos"]
+    self.assertEqual(len(hist_emp_b), 0)
+
     self.client.patch(f"/api/admin/empresas/{emp_a_id}", json={"status": "suspensa"})
     self.client.post("/api/auth/logout")
     self.assertEqual(self._login("carlos@alfa.com.br", "senha1234").status_code, 403)

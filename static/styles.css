@@ -525,6 +525,7 @@ textarea:focus {
 
 .toolbar-row { margin-bottom: 1rem; }
 .input-search { flex: 1; min-width: 220px; }
+.select-compact { width: auto !important; min-width: 210px; max-width: 280px; }
 .input-search-sm { max-width: 240px; padding: 0.4rem 0.7rem; font-size: 0.85rem; }
 
 .table-wrap {

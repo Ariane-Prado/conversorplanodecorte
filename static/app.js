@@ -149,6 +149,8 @@ function entrarNoApp(usuario) {
     $("#users-page-sub").textContent = "Gerencie usuários de todas as empresas ou crie novos administradores.";
     $("#field-new-user-empresa").classList.remove("hidden");
     $("#th-users-empresa").classList.remove("hidden");
+    $("#hist-empresa-filtro").classList.remove("hidden");
+    $("#th-hist-empresa").classList.remove("hidden");
     $("#new-user-admin-label").textContent = "Perfil Administrador (Gestor da Empresa ou Admin Geral)";
     carregarEmpresasAdmin(true);
   } else {
@@ -156,6 +158,8 @@ function entrarNoApp(usuario) {
     $("#users-page-sub").textContent = "Adicione e gerencie os colaboradores da sua empresa com acesso ao sistema.";
     $("#field-new-user-empresa").classList.add("hidden");
     $("#th-users-empresa").classList.add("hidden");
+    $("#hist-empresa-filtro").classList.add("hidden");
+    $("#th-hist-empresa").classList.add("hidden");
     $("#new-user-admin-label").textContent = "Pode gerenciar usuários da empresa";
   }
 
@@ -358,6 +362,7 @@ function vincularEventos() {
     clearTimeout(buscaTimer);
     buscaTimer = setTimeout(carregarHistorico, 250);
   });
+  $("#hist-empresa-filtro").addEventListener("change", carregarHistorico);
   $("#btn-hist-refresh").addEventListener("click", carregarHistorico);
 
   // Upload XML (drag & drop + input)
@@ -438,17 +443,23 @@ function vincularEventos() {
 
 async function carregarHistorico() {
   const tbody = $("#hist-tbody");
+  const mostrarEmpresa = Boolean(state.usuario?.is_superadmin);
+  const totalCols = mostrarEmpresa ? 8 : 7;
   const params = new URLSearchParams({
     escopo: state.histEscopo,
     busca: $("#hist-busca").value.trim(),
   });
+  if (mostrarEmpresa) {
+    const empSel = $("#hist-empresa-filtro").value;
+    if (empSel !== "") params.set("empresa_id", empSel);
+  }
   try {
     const resp = await apiFetch(`/api/historico?${params.toString()}`);
     const data = await resp.json();
     const projetos = data.projetos || [];
     if (!projetos.length) {
       tbody.innerHTML =
-        '<tr><td colspan="7" class="empty-cell">Nenhum projeto encontrado no histórico.</td></tr>';
+        `<tr><td colspan="${totalCols}" class="empty-cell">Nenhum projeto encontrado no histórico.</td></tr>`;
       return;
     }
 
@@ -460,6 +471,7 @@ async function carregarHistorico() {
           p.user_id === state.usuario?.id;
         return `
           <tr>
+            ${mostrarEmpresa ? `<td><span class="pill pill-neutral">${escapeHtml(p.empresa_nome || "Admin Geral")}</span></td>` : ""}
             <td>
               <strong>${escapeHtml(p.cliente)}</strong>
               <div class="muted small">${escapeHtml(p.ambiente)}</div>
@@ -483,7 +495,7 @@ async function carregarHistorico() {
       })
       .join("");
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${totalCols}" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
   }
 }
 
@@ -1392,7 +1404,7 @@ async function carregarEmpresasAdmin(apenasBadge = false) {
 
     tbody.innerHTML = empresas
       .map((emp) => {
-        let acoes = "";
+        let acoes = `<button class="btn btn-blue btn-sm" onclick="verHistoricoEmpresa(${emp.id})" title="Ver histórico desta empresa">📋 Histórico</button> `;
         if (emp.status === "pendente") {
           acoes += `<button class="btn btn-primary btn-sm" onclick="alterarStatusEmpresa(${emp.id}, 'aprovada')">✅ Aprovar</button> `;
           acoes += `<button class="btn btn-danger-outline btn-sm" onclick="alterarStatusEmpresa(${emp.id}, 'rejeitada')">❌ Recusar</button> `;
@@ -1431,17 +1443,42 @@ async function carregarEmpresasAdmin(apenasBadge = false) {
 
 function preencherSelectEmpresas(empresas) {
   const sel = $("#new-user-empresa");
-  if (!sel) return;
-  const atual = sel.value;
-  sel.innerHTML = '<option value="">Sem empresa (Admin Geral)</option>';
-  for (const emp of empresas) {
-    const opt = document.createElement("option");
-    opt.value = String(emp.id);
-    opt.textContent = `${emp.nome} (${emp.status})`;
-    sel.appendChild(opt);
+  if (sel) {
+    const atual = sel.value;
+    sel.innerHTML = '<option value="">Sem empresa (Admin Geral)</option>';
+    for (const emp of empresas) {
+      const opt = document.createElement("option");
+      opt.value = String(emp.id);
+      opt.textContent = `${emp.nome} (${emp.status})`;
+      sel.appendChild(opt);
+    }
+    sel.value = atual;
   }
-  sel.value = atual;
+
+  const selHist = $("#hist-empresa-filtro");
+  if (selHist) {
+    const atualHist = selHist.value;
+    selHist.innerHTML =
+      '<option value="">🏢 Todas as empresas</option><option value="0">Admin Geral</option>';
+    for (const emp of empresas) {
+      const opt = document.createElement("option");
+      opt.value = String(emp.id);
+      opt.textContent = `${emp.nome} (${emp.total_projetos})`;
+      selHist.appendChild(opt);
+    }
+    selHist.value = atualHist;
+  }
 }
+
+window.verHistoricoEmpresa = function (empresaId) {
+  const selHist = $("#hist-empresa-filtro");
+  if (selHist) selHist.value = String(empresaId);
+  state.histEscopo = "todos";
+  $$("#hist-escopo .seg-btn").forEach((b) =>
+    b.classList.toggle("active", b.dataset.escopo === "todos")
+  );
+  mudarAba("inicio");
+};
 
 window.alterarStatusEmpresa = async function (id, novoStatus) {
   try {
