@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Conversor XML Promob / Start KNR — Online</title>
-  <link rel="stylesheet" href="/static/styles.css?v=2.3.0" />
+  <link rel="stylesheet" href="/static/styles.css?v=2.4.0" />
 </head>
 <body>
   <!-- Toast de notificações -->
@@ -21,8 +21,8 @@
       <div id="auth-panel-login">
         <form id="form-login" class="stack-md">
           <div class="field">
-            <label for="login-username">Usuário</label>
-            <input id="login-username" type="text" autocomplete="username" placeholder="Digite seu usuário" required />
+            <label for="login-username">E-mail</label>
+            <input id="login-username" type="text" autocomplete="username" placeholder="seu@email.com" required />
           </div>
           <div class="field">
             <label for="login-password">Senha</label>
@@ -52,26 +52,20 @@
             </div>
             <div class="field">
               <label for="reg-telefone">WhatsApp / Telefone</label>
-              <input id="reg-telefone" type="text" placeholder="(00) 99999-9999" />
+              <input id="reg-telefone" type="tel" placeholder="(00) 99999-9999" />
             </div>
-          </div>
-          <div class="field">
-            <label for="reg-email">E-mail de contato (opcional)</label>
-            <input id="reg-email" type="text" placeholder="contato@empresa.com.br" />
           </div>
           <div class="field">
             <label for="reg-responsavel">Seu nome completo *</label>
             <input id="reg-responsavel" type="text" placeholder="Ex: Carlos Silva" required />
           </div>
-          <div class="reg-grid-2">
-            <div class="field">
-              <label for="reg-username">Usuário (login) *</label>
-              <input id="reg-username" type="text" placeholder="Ex: carlos.silva" required />
-            </div>
-            <div class="field">
-              <label for="reg-password">Senha *</label>
-              <input id="reg-password" type="password" minlength="4" placeholder="Mín. 4 caracteres" required />
-            </div>
+          <div class="field">
+            <label for="reg-email">E-mail (será seu login) *</label>
+            <input id="reg-email" type="email" autocomplete="email" placeholder="contato@empresa.com.br" required />
+          </div>
+          <div class="field">
+            <label for="reg-password">Senha (mínimo 8 caracteres) *</label>
+            <input id="reg-password" type="password" minlength="8" autocomplete="new-password" placeholder="Mínimo 8 caracteres" required />
           </div>
 
           <div id="register-error" class="alert alert-error hidden"></div>
@@ -364,12 +358,12 @@
                 <input id="new-user-nome" type="text" placeholder="Ex: Maria Souza" required />
               </div>
               <div class="field">
-                <label for="new-user-login">Usuário (login)</label>
-                <input id="new-user-login" type="text" placeholder="Ex: maria" required />
+                <label for="new-user-login">E-mail (login) *</label>
+                <input id="new-user-login" type="email" placeholder="maria@empresa.com.br" required />
               </div>
               <div class="field">
-                <label for="new-user-pass">Senha inicial</label>
-                <input id="new-user-pass" type="password" minlength="4" placeholder="Mínimo 4 caracteres" required />
+                <label for="new-user-pass">Senha inicial (mínimo 8 caracteres) *</label>
+                <input id="new-user-pass" type="password" minlength="8" placeholder="Mínimo 8 caracteres" required />
               </div>
               <label class="checkbox-label">
                 <input id="new-user-admin" type="checkbox" />
@@ -386,7 +380,7 @@
                 <thead>
                   <tr>
                     <th>Nome</th>
-                    <th>Login</th>
+                    <th>E-mail (Login)</th>
                     <th id="th-users-empresa">Empresa</th>
                     <th>Perfil</th>
                     <th>Status</th>
@@ -487,8 +481,8 @@
           <input id="pwd-atual" type="password" required />
         </div>
         <div class="field">
-          <label for="pwd-nova">Nova senha</label>
-          <input id="pwd-nova" type="password" minlength="4" required />
+          <label for="pwd-nova">Nova senha (mínimo 8 caracteres)</label>
+          <input id="pwd-nova" type="password" minlength="8" placeholder="Mínimo 8 caracteres" required />
         </div>
         <div class="actions-bar mt-sm">
           <button type="button" id="btn-cancel-password" class="btn btn-outline">Cancelar</button>
@@ -563,6 +557,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=2.3.0"></script>
+  <script src="/static/app.js?v=2.4.0"></script>
 </body>
 </html>

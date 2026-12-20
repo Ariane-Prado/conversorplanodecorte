@@ -253,6 +253,7 @@ function vincularEventos() {
     btn.disabled = true;
     btn.textContent = "Enviando...";
     try {
+      const emailReg = $("#reg-email").value.trim();
       const resp = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -260,9 +261,9 @@ function vincularEventos() {
           empresa_nome: $("#reg-empresa").value.trim(),
           cnpj: $("#reg-cnpj").value.trim(),
           telefone: $("#reg-telefone").value.trim(),
-          email_contato: $("#reg-email").value.trim(),
+          email_contato: emailReg,
           nome_responsavel: $("#reg-responsavel").value.trim(),
-          username: $("#reg-username").value.trim(),
+          username: emailReg,
           password: $("#reg-password").value,
         }),
       });
@@ -1579,8 +1580,12 @@ window.alternarAtivoUsuario = async function (id, novoAtivo) {
 };
 
 window.resetarSenhaUsuario = async function (id, username) {
-  const nova = prompt(`Digite a nova senha para '${username}' (mínimo 4 caracteres):`);
-  if (!nova || nova.trim().length < 4) return;
+  const nova = prompt(`Digite a nova senha para '${username}' (mínimo 8 caracteres):`);
+  if (!nova) return;
+  if (nova.trim().length < 8) {
+    showToast("A senha deve ter no mínimo 8 caracteres.", "error");
+    return;
+  }
   try {
     const resp = await apiFetch(`/api/empresa/users/${id}`, {
       method: "PATCH",

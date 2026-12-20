@@ -39,8 +39,8 @@ def _serializer() -> URLSafeTimedSerializer:
 
 
 def hash_password(password: str) -> str:
-  if not password or len(password) < 4:
-    raise ValueError("A senha deve ter pelo menos 4 caracteres.")
+  if not password or len(password) < 8:
+    raise ValueError("A senha deve ter pelo menos 8 caracteres.")
   salt = secrets.token_hex(16)
   dk = hashlib.pbkdf2_hmac(
       "sha256", password.encode("utf-8"), salt.encode("utf-8"), _PBKDF2_ITERATIONS

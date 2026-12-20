@@ -90,29 +90,29 @@ if os.path.isdir(STATIC_DIR):
 
 
 class LoginRequest(BaseModel):
-  username: str = Field(..., min_length=1, max_length=80)
+  username: str = Field(..., min_length=1, max_length=160)
   password: str = Field(..., min_length=1, max_length=200)
 
 
 class RegisterEmpresaRequest(BaseModel):
   empresa_nome: str = Field(..., min_length=2, max_length=160)
   cnpj: str = Field("", max_length=30)
-  email_contato: str = Field("", max_length=160)
+  email_contato: str = Field(..., min_length=5, max_length=160)
   telefone: str = Field("", max_length=40)
   nome_responsavel: str = Field(..., min_length=2, max_length=120)
-  username: str = Field(..., min_length=2, max_length=80)
-  password: str = Field(..., min_length=4, max_length=200)
+  username: str = Field("", max_length=160)
+  password: str = Field(..., min_length=8, max_length=200)
 
 
 class ChangePasswordRequest(BaseModel):
   senha_atual: str = Field(..., min_length=1)
-  nova_senha: str = Field(..., min_length=4, max_length=200)
+  nova_senha: str = Field(..., min_length=8, max_length=200)
 
 
 class CreateUserRequest(BaseModel):
-  username: str = Field(..., min_length=2, max_length=80)
+  username: str = Field(..., min_length=5, max_length=160)
   nome: str = Field(..., min_length=2, max_length=120)
-  password: str = Field(..., min_length=4, max_length=200)
+  password: str = Field(..., min_length=8, max_length=200)
   is_admin: bool = False
   role: str | None = None
   empresa_id: int | None = None
@@ -278,22 +278,28 @@ def obter_meta():
 
 @app.post("/api/auth/register", status_code=status.HTTP_201_CREATED)
 def cadastrar_empresa(payload: RegisterEmpresaRequest, db: Session = Depends(get_db)):
-  username = payload.username.strip().lower()
-  if " " in username:
+  email = payload.email_contato.strip().lower()
+  if not email or "@" not in email or "." not in email.split("@")[-1] or " " in email:
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
-        detail="O nome de usuário (login) não pode conter espaços.",
+        detail="Informe um endereço de e-mail válido (ele será seu login).",
     )
+  if len(payload.password) < 8:
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="A senha deve ter no mínimo 8 caracteres.",
+    )
+  username = email
   if db.query(User).filter(User.username == username).first():
     raise HTTPException(
         status_code=status.HTTP_409_CONFLICT,
-        detail=f"O usuário '{username}' já está em uso. Escolha outro login.",
+        detail=f"O e-mail '{email}' já está cadastrado. Use outro e-mail ou faça login.",
     )
 
   empresa = Empresa(
       nome=payload.empresa_nome.strip(),
       cnpj=payload.cnpj.strip(),
-      email_contato=payload.email_contato.strip(),
+      email_contato=email,
       telefone=payload.telefone.strip(),
       status=EMPRESA_PENDENTE,
   )
@@ -317,7 +323,7 @@ def cadastrar_empresa(payload: RegisterEmpresaRequest, db: Session = Depends(get
       "ok": True,
       "mensagem": (
           "Cadastro enviado com sucesso! Aguarde a aprovação do administrador"
-          " para acessar o sistema."
+          " para entrar com seu e-mail e senha."
       ),
       "empresa": _serializar_empresa(empresa),
   }
@@ -330,7 +336,7 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
   if not user or not verify_password(payload.password, user.password_hash):
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Usuário ou senha incorretos.",
+        detail="E-mail ou senha incorretos.",
     )
   if not user.ativo:
     raise HTTPException(
@@ -466,14 +472,18 @@ def criar_usuario_empresa(
     db: Session = Depends(get_db),
 ):
   username = payload.username.strip().lower()
-  if " " in username:
+  if "@" not in username or "." not in username.split("@")[-1] or " " in username:
     raise HTTPException(
-        status_code=400, detail="O usuário (login) não pode conter espaços."
+        status_code=400, detail="Informe um e-mail válido para o login do usuário."
+    )
+  if len(payload.password) < 8:
+    raise HTTPException(
+        status_code=400, detail="A senha deve ter no mínimo 8 caracteres."
     )
   if db.query(User).filter(User.username == username).first():
     raise HTTPException(
         status_code=status.HTTP_409_CONFLICT,
-        detail=f"Já existe um usuário com login '{username}'.",
+        detail=f"Já existe um usuário cadastrado com o e-mail '{username}'.",
     )
 
   if eh_superadmin(gestor):
@@ -539,6 +549,10 @@ def atualizar_usuario_empresa(
   if payload.nome is not None and payload.nome.strip():
     alvo.nome = payload.nome.strip()
   if payload.password is not None and payload.password.strip():
+    if len(payload.password.strip()) < 8:
+      raise HTTPException(
+          status_code=400, detail="A senha deve ter no mínimo 8 caracteres."
+      )
     alvo.password_hash = hash_password(payload.password.strip())
   if payload.ativo is not None:
     alvo.ativo = payload.ativo

@@ -97,25 +97,36 @@ class TestWebAppOnline(unittest.TestCase):
     self.assertEqual(self.client.get("/api/admin/users").status_code, 401)
 
   def test_cadastro_aprovacao_empresa_equipe_e_isolamento(self):
-    # 1. Empresa A faz auto-cadastro -> entra como pendente
+    # 1. Empresa A faz auto-cadastro -> login é o e-mail, entra como pendente
     reg_a = self.client.post(
         "/api/auth/register",
         json={
             "empresa_nome": "Marcenaria Alfa",
             "cnpj": "11.111.111/0001-11",
-            "email_contato": "alfa@teste.com",
+            "email_contato": "carlos@alfa.com.br",
             "telefone": "(11) 99999-0001",
             "nome_responsavel": "Carlos Alfa",
-            "username": "carlos_alfa",
-            "password": "senha123",
+            "password": "senha1234",
         },
     )
     self.assertEqual(reg_a.status_code, 201)
     emp_a_id = reg_a.json()["empresa"]["id"]
     self.assertEqual(reg_a.json()["empresa"]["status"], "pendente")
 
+    # Senha com menos de 8 caracteres deve ser rejeitada (422)
+    reg_curta = self.client.post(
+        "/api/auth/register",
+        json={
+            "empresa_nome": "Teste Curta",
+            "email_contato": "curta@teste.com",
+            "nome_responsavel": "Teste",
+            "password": "1234567",
+        },
+    )
+    self.assertEqual(reg_curta.status_code, 422)
+
     # Tentativa de login antes da aprovação deve falhar (403)
-    self.assertEqual(self._login("carlos_alfa", "senha123").status_code, 403)
+    self.assertEqual(self._login("carlos@alfa.com.br", "senha1234").status_code, 403)
 
     # 2. Superadmin vê empresa pendente e aprova
     self.assertEqual(self._login("admin", "admin123").status_code, 200)
@@ -129,8 +140,8 @@ class TestWebAppOnline(unittest.TestCase):
     )
     self.client.post("/api/auth/logout")
 
-    # 3. Gestor da Empresa A agora loga e cria colaborador na própria empresa
-    login_a = self._login("carlos_alfa", "senha123")
+    # 3. Gestor da Empresa A agora loga com o e-mail e cria colaborador na própria empresa
+    login_a = self._login("carlos@alfa.com.br", "senha1234")
     self.assertEqual(login_a.status_code, 200)
     self.assertTrue(login_a.json()["usuario"]["is_empresa_admin"])
     self.assertEqual(self.client.get("/api/admin/empresas").status_code, 403)
@@ -138,7 +149,7 @@ class TestWebAppOnline(unittest.TestCase):
     cria_colab = self.client.post(
         "/api/empresa/users",
         json={
-            "username": "colab_alfa",
+            "username": "joao@alfa.com.br",
             "nome": "João Colaborador",
             "password": "segredo123",
             "is_admin": False,
@@ -150,7 +161,7 @@ class TestWebAppOnline(unittest.TestCase):
 
     # Colaborador loga, não pode gerir usuários, mas exporta projeto para a Empresa A
     self.client.post("/api/auth/logout")
-    self.assertEqual(self._login("colab_alfa", "segredo123").status_code, 200)
+    self.assertEqual(self._login("joao@alfa.com.br", "segredo123").status_code, 200)
     self.assertEqual(self.client.get("/api/empresa/users").status_code, 403)
 
     proc = self.client.post(
@@ -178,9 +189,9 @@ class TestWebAppOnline(unittest.TestCase):
         "/api/auth/register",
         json={
             "empresa_nome": "Marcenaria Beta",
+            "email_contato": "maria@beta.com.br",
             "nome_responsavel": "Maria Beta",
-            "username": "maria_beta",
-            "password": "senha123",
+            "password": "senha1234",
         },
     )
     emp_b_id = reg_b.json()["empresa"]["id"]
@@ -188,7 +199,7 @@ class TestWebAppOnline(unittest.TestCase):
     self.client.patch(f"/api/admin/empresas/{emp_b_id}", json={"status": "aprovada"})
     self.client.post("/api/auth/logout")
 
-    self.assertEqual(self._login("maria_beta", "senha123").status_code, 200)
+    self.assertEqual(self._login("maria@beta.com.br", "senha1234").status_code, 200)
     # Histórico da Empresa B deve vir vazio (isolado da Empresa A)
     self.assertEqual(len(self.client.get("/api/historico").json()["projetos"]), 0)
     # Tentativa de baixar ou excluir projeto da Empresa A -> 403
@@ -209,7 +220,7 @@ class TestWebAppOnline(unittest.TestCase):
     self._login("admin", "admin123")
     self.client.patch(f"/api/admin/empresas/{emp_a_id}", json={"status": "suspensa"})
     self.client.post("/api/auth/logout")
-    self.assertEqual(self._login("carlos_alfa", "senha123").status_code, 403)
+    self.assertEqual(self._login("carlos@alfa.com.br", "senha1234").status_code, 403)
 
   def test_fluxo_completo_xml_canto_l_exportacao_e_historico(self):
     self.assertEqual(self._login().status_code, 200)

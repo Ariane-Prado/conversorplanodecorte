@@ -76,7 +76,7 @@ class User(Base):
 
   id = Column(Integer, primary_key=True, index=True)
   empresa_id = Column(Integer, ForeignKey("empresas.id"), nullable=True, index=True)
-  username = Column(String(80), unique=True, nullable=False, index=True)
+  username = Column(String(160), unique=True, nullable=False, index=True)
   nome = Column(String(120), nullable=False)
   password_hash = Column(String(256), nullable=False)
   role = Column(String(30), default=ROLE_USUARIO, nullable=False)
