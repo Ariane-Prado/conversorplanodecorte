@@ -95,43 +95,120 @@ class TestWebAppOnline(unittest.TestCase):
     self.assertEqual(self.client.get("/api/auth/me").status_code, 401)
     self.assertEqual(self.client.get("/api/admin/users").status_code, 401)
 
-  def test_login_admin_e_gerenciamento_de_usuarios(self):
-    resp = self._login("admin", "senha_errada")
-    self.assertEqual(resp.status_code, 401)
-
-    resp = self._login("admin", "admin123")
-    self.assertEqual(resp.status_code, 200)
-    self.assertTrue(resp.json()["usuario"]["is_admin"])
-
-    # Admin cria usuário comum
-    cria = self.client.post(
-        "/api/admin/users",
+  def test_cadastro_aprovacao_empresa_equipe_e_isolamento(self):
+    # 1. Empresa A faz auto-cadastro -> entra como pendente
+    reg_a = self.client.post(
+        "/api/auth/register",
         json={
-            "username": "joao",
-            "nome": "João Marceneiro",
+            "empresa_nome": "Marcenaria Alfa",
+            "cnpj": "11.111.111/0001-11",
+            "email_contato": "alfa@teste.com",
+            "telefone": "(11) 99999-0001",
+            "nome_responsavel": "Carlos Alfa",
+            "username": "carlos_alfa",
+            "password": "senha123",
+        },
+    )
+    self.assertEqual(reg_a.status_code, 201)
+    emp_a_id = reg_a.json()["empresa"]["id"]
+    self.assertEqual(reg_a.json()["empresa"]["status"], "pendente")
+
+    # Tentativa de login antes da aprovação deve falhar (403)
+    self.assertEqual(self._login("carlos_alfa", "senha123").status_code, 403)
+
+    # 2. Superadmin vê empresa pendente e aprova
+    self.assertEqual(self._login("admin", "admin123").status_code, 200)
+    lista_emp = self.client.get("/api/admin/empresas").json()
+    self.assertEqual(lista_emp["pendentes"], 1)
+    self.assertEqual(
+        self.client.patch(
+            f"/api/admin/empresas/{emp_a_id}", json={"status": "aprovada"}
+        ).status_code,
+        200,
+    )
+    self.client.post("/api/auth/logout")
+
+    # 3. Gestor da Empresa A agora loga e cria colaborador na própria empresa
+    login_a = self._login("carlos_alfa", "senha123")
+    self.assertEqual(login_a.status_code, 200)
+    self.assertTrue(login_a.json()["usuario"]["is_empresa_admin"])
+    self.assertEqual(self.client.get("/api/admin/empresas").status_code, 403)
+
+    cria_colab = self.client.post(
+        "/api/empresa/users",
+        json={
+            "username": "colab_alfa",
+            "nome": "João Colaborador",
             "password": "segredo123",
             "is_admin": False,
         },
     )
-    self.assertEqual(cria.status_code, 201)
-    joao_id = cria.json()["usuario"]["id"]
+    self.assertEqual(cria_colab.status_code, 201)
+    colab_id = cria_colab.json()["usuario"]["id"]
+    self.assertEqual(cria_colab.json()["usuario"]["empresa_id"], emp_a_id)
 
-    # Desativa usuário e garante bloqueio no login
-    patch = self.client.patch(f"/api/admin/users/{joao_id}", json={"ativo": False})
-    self.assertEqual(patch.status_code, 200)
-
+    # Colaborador loga, não pode gerir usuários, mas exporta projeto para a Empresa A
     self.client.post("/api/auth/logout")
-    resp_joao = self._login("joao", "segredo123")
-    self.assertEqual(resp_joao.status_code, 403)
+    self.assertEqual(self._login("colab_alfa", "segredo123").status_code, 200)
+    self.assertEqual(self.client.get("/api/empresa/users").status_code, 403)
 
-    # Reativa como admin e loga como joao
+    proc = self.client.post(
+        "/api/xml/processar",
+        files={"arquivo": ("cozinha.xml", XML_TESTE, "application/xml")},
+        data={"cliente": "Cliente Alfa", "ambiente": "Cozinha", "fornecedor": "Teletintas"},
+    ).json()
+    exp = self.client.post(
+        "/api/exportar",
+        json={
+            "cliente": "Cliente Alfa",
+            "ambiente": "Cozinha",
+            "nome_xml": "cozinha.xml",
+            "fornecedores": ["Teletintas"],
+            "colunas": proc["colunas"],
+            "linhas": [l["valores"] for l in proc["linhas"]],
+        },
+    )
+    self.assertEqual(exp.status_code, 200)
+    proj_alfa_id = self.client.get("/api/historico").json()["projetos"][0]["id"]
+    self.client.post("/api/auth/logout")
+
+    # 4. Empresa B se cadastra e é aprovada -> NÃO pode ver nada da Empresa A
+    reg_b = self.client.post(
+        "/api/auth/register",
+        json={
+            "empresa_nome": "Marcenaria Beta",
+            "nome_responsavel": "Maria Beta",
+            "username": "maria_beta",
+            "password": "senha123",
+        },
+    )
+    emp_b_id = reg_b.json()["empresa"]["id"]
     self._login("admin", "admin123")
-    self.client.patch(f"/api/admin/users/{joao_id}", json={"ativo": True})
+    self.client.patch(f"/api/admin/empresas/{emp_b_id}", json={"status": "aprovada"})
     self.client.post("/api/auth/logout")
-    resp_joao = self._login("joao", "segredo123")
-    self.assertEqual(resp_joao.status_code, 200)
-    # Usuário comum não acessa painel admin
-    self.assertEqual(self.client.get("/api/admin/users").status_code, 403)
+
+    self.assertEqual(self._login("maria_beta", "senha123").status_code, 200)
+    # Histórico da Empresa B deve vir vazio (isolado da Empresa A)
+    self.assertEqual(len(self.client.get("/api/historico").json()["projetos"]), 0)
+    # Tentativa de baixar ou excluir projeto da Empresa A -> 403
+    self.assertEqual(
+        self.client.get(f"/api/historico/{proj_alfa_id}/download").status_code, 403
+    )
+    self.assertEqual(
+        self.client.delete(f"/api/historico/{proj_alfa_id}").status_code, 403
+    )
+    # Tentativa de mexer em usuário da Empresa A -> 403
+    self.assertEqual(
+        self.client.patch(f"/api/empresa/users/{colab_id}", json={"ativo": False}).status_code,
+        403,
+    )
+    self.client.post("/api/auth/logout")
+
+    # 5. Superadmin suspende Empresa A -> login da Empresa A é bloqueado
+    self._login("admin", "admin123")
+    self.client.patch(f"/api/admin/empresas/{emp_a_id}", json={"status": "suspensa"})
+    self.client.post("/api/auth/logout")
+    self.assertEqual(self._login("carlos_alfa", "senha123").status_code, 403)
 
   def test_fluxo_completo_xml_canto_l_exportacao_e_historico(self):
     self.assertEqual(self._login().status_code, 200)

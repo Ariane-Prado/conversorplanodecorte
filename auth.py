@@ -1,4 +1,4 @@
-"""Autenticação por sessão (cookie assinado HttpOnly) e hashing PBKDF2-SHA256."""
+"""Autenticação por sessão (cookie assinado HttpOnly), PBKDF2-SHA256 e permissões multi-empresa."""
 import hashlib
 import hmac
 import os
@@ -7,26 +7,31 @@ from fastapi import Depends, HTTPException, Request, Response, status
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy.orm import Session
 
-from database import User, get_db
+from database import (
+    EMPRESA_APROVADA,
+    EMPRESA_PENDENTE,
+    EMPRESA_REJEITADA,
+    EMPRESA_SUSPENSA,
+    ROLE_EMPRESA_ADMIN,
+    ROLE_SUPERADMIN,
+    User,
+    get_db,
+)
 
 SESSION_COOKIE_NAME = "conversor_session"
 SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7  # 7 dias
 _PBKDF2_ITERATIONS = 310_000
+_FALLBACK_SECRET = ""
 
 
 def _obter_secret_key() -> str:
   secret = os.getenv("SECRET_KEY", "").strip()
   if secret:
     return secret
-  # Em ambiente local de desenvolvimento, gera chave efêmera determinística por processo
-  # (em produção no Render/Railway, defina SECRET_KEY nas variáveis de ambiente).
   global _FALLBACK_SECRET
   if not _FALLBACK_SECRET:
     _FALLBACK_SECRET = secrets.token_hex(32)
   return _FALLBACK_SECRET
-
-
-_FALLBACK_SECRET = ""
 
 
 def _serializer() -> URLSafeTimedSerializer:
@@ -93,6 +98,46 @@ def limpar_cookie_sessao(response: Response) -> None:
   response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
 
 
+def eh_superadmin(user: User) -> bool:
+  return user.role == ROLE_SUPERADMIN or (bool(user.is_admin) and user.empresa_id is None)
+
+
+def eh_admin_empresa(user: User) -> bool:
+  return user.role == ROLE_EMPRESA_ADMIN and user.empresa_id is not None
+
+
+def verificar_status_empresa(user: User) -> None:
+  """Bloqueia acesso se a empresa do usuário não estiver aprovada."""
+  if eh_superadmin(user):
+    return
+  if not user.empresa:
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Usuário sem empresa vinculada.",
+    )
+  st = user.empresa.status
+  if st == EMPRESA_PENDENTE:
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="O cadastro da sua empresa ainda está aguardando aprovação do administrador.",
+    )
+  if st == EMPRESA_REJEITADA:
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="O cadastro da sua empresa não foi aprovado. Entre em contato com o suporte.",
+    )
+  if st == EMPRESA_SUSPENSA:
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="O acesso da sua empresa está suspenso. Entre em contato com o administrador.",
+    )
+  if st != EMPRESA_APROVADA:
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Empresa sem permissão ativa de acesso.",
+    )
+
+
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
   token = request.cookies.get(SESSION_COOKIE_NAME, "")
   user_id = validar_token_sessao(token)
@@ -107,22 +152,47 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Usuário inválido ou desativado.",
     )
+  verificar_status_empresa(user)
   return user
 
 
-def require_admin(user: User = Depends(get_current_user)) -> User:
-  if not user.is_admin:
+def require_superadmin(user: User = Depends(get_current_user)) -> User:
+  if not eh_superadmin(user):
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail="Acesso restrito a administradores.",
+        detail="Acesso restrito ao administrador geral do sistema.",
+    )
+  return user
+
+
+# Alias de compatibilidade
+require_admin = require_superadmin
+
+
+def require_gestor_empresa(user: User = Depends(get_current_user)) -> User:
+  if not (eh_superadmin(user) or eh_admin_empresa(user)):
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Acesso restrito ao administrador da empresa.",
     )
   return user
 
 
 def garantir_admin_inicial(db: Session) -> None:
-  """Cria o usuário administrador inicial caso o banco ainda esteja vazio."""
+  """Cria o superadmin inicial caso o banco ainda esteja vazio."""
   if db.query(User).count() > 0:
+    # Garante que admins legados sem empresa tenham role=superadmin
+    legados = (
+        db.query(User)
+        .filter(User.is_admin == True, User.empresa_id == None, User.role != ROLE_SUPERADMIN)  # noqa: E711, E712
+        .all()
+    )
+    for u in legados:
+      u.role = ROLE_SUPERADMIN
+    if legados:
+      db.commit()
     return
+
   admin_user = os.getenv("ADMIN_USER", "admin").strip().lower() or "admin"
   admin_pass = os.getenv("ADMIN_PASSWORD", "admin123").strip() or "admin123"
   admin_name = os.getenv("ADMIN_NAME", "Administrador").strip() or "Administrador"
@@ -130,8 +200,10 @@ def garantir_admin_inicial(db: Session) -> None:
       username=admin_user,
       nome=admin_name,
       password_hash=hash_password(admin_pass),
+      role=ROLE_SUPERADMIN,
       is_admin=True,
       ativo=True,
+      empresa_id=None,
   )
   db.add(novo)
   db.commit()

@@ -62,12 +62,54 @@ body {
 
 .login-card {
   width: 100%;
-  max-width: 420px;
+  max-width: 460px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: 2rem;
   box-shadow: var(--shadow);
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1rem 0;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.reg-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+}
+
+@media (max-width: 520px) {
+  .reg-grid-2 { grid-template-columns: 1fr; }
+}
+
+.badge-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  margin-left: 4px;
+  border-radius: 999px;
+  background: var(--warn);
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 800;
 }
 
 .login-badge {
@@ -567,6 +609,7 @@ input:focus, select:focus {
 .pill-info { background: rgba(41, 128, 185, 0.22); color: #85c1e9; border: 1px solid rgba(41, 128, 185, 0.5); }
 .pill-ok { background: rgba(30, 126, 52, 0.25); color: #82e0aa; }
 .pill-off { background: rgba(231, 76, 60, 0.22); color: #f5b7b1; }
+.pill-warn { background: rgba(230, 126, 34, 0.25); color: #f8c471; }
 
 .rev-toolbar { margin-bottom: 0.75rem; }
 .rev-tools-left { display: flex; gap: 0.5rem; flex-wrap: wrap; }
@@ -633,6 +676,12 @@ input:focus, select:focus {
   background: var(--danger-bg);
   border: 1px solid rgba(231, 76, 60, 0.55);
   color: #ffb3b3;
+}
+
+.alert-success {
+  background: rgba(30, 126, 52, 0.22);
+  border: 1px solid rgba(46, 204, 113, 0.55);
+  color: #a9dfbf;
 }
 
 /* Admin */

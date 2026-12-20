@@ -1,4 +1,4 @@
-"""Camada de persistência (SQLite local por padrão ou PostgreSQL via DATABASE_URL)."""
+"""Camada de persistência multi-empresa (SQLite local ou PostgreSQL via DATABASE_URL)."""
 import datetime
 import os
 from sqlalchemy import (
@@ -10,10 +10,21 @@ from sqlalchemy import (
     String,
     Text,
     create_engine,
+    inspect,
+    text,
 )
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 
 Base = declarative_base()
+
+ROLE_SUPERADMIN = "superadmin"
+ROLE_EMPRESA_ADMIN = "empresa_admin"
+ROLE_USUARIO = "usuario"
+
+EMPRESA_PENDENTE = "pendente"
+EMPRESA_APROVADA = "aprovada"
+EMPRESA_REJEITADA = "rejeitada"
+EMPRESA_SUSPENSA = "suspensa"
 
 
 def _normalizar_database_url(url: str) -> str:
@@ -39,19 +50,43 @@ DATABASE_URL = _normalizar_database_url(os.getenv("DATABASE_URL", ""))
 engine, SessionLocal = criar_engine_e_sessao(DATABASE_URL)
 
 
+class Empresa(Base):
+  __tablename__ = "empresas"
+
+  id = Column(Integer, primary_key=True, index=True)
+  nome = Column(String(160), nullable=False, index=True)
+  cnpj = Column(String(30), default="", nullable=False)
+  email_contato = Column(String(160), default="", nullable=False)
+  telefone = Column(String(40), default="", nullable=False)
+  status = Column(String(20), default=EMPRESA_PENDENTE, nullable=False, index=True)
+  created_at = Column(
+      DateTime, default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False
+  )
+
+  usuarios = relationship(
+      "User", back_populates="empresa", cascade="all, delete-orphan"
+  )
+  projetos = relationship(
+      "ProjetoHistorico", back_populates="empresa", cascade="all, delete-orphan"
+  )
+
+
 class User(Base):
   __tablename__ = "users"
 
   id = Column(Integer, primary_key=True, index=True)
+  empresa_id = Column(Integer, ForeignKey("empresas.id"), nullable=True, index=True)
   username = Column(String(80), unique=True, nullable=False, index=True)
   nome = Column(String(120), nullable=False)
   password_hash = Column(String(256), nullable=False)
+  role = Column(String(30), default=ROLE_USUARIO, nullable=False)
   is_admin = Column(Boolean, default=False, nullable=False)
   ativo = Column(Boolean, default=True, nullable=False)
   created_at = Column(
       DateTime, default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False
   )
 
+  empresa = relationship("Empresa", back_populates="usuarios")
   projetos = relationship(
       "ProjetoHistorico", back_populates="usuario", cascade="all, delete-orphan"
   )
@@ -61,6 +96,7 @@ class ProjetoHistorico(Base):
   __tablename__ = "projetos_historico"
 
   id = Column(Integer, primary_key=True, index=True)
+  empresa_id = Column(Integer, ForeignKey("empresas.id"), nullable=True, index=True)
   user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
   nome_xml = Column(String(255), nullable=False)
   cliente = Column(String(200), nullable=False)
@@ -74,11 +110,43 @@ class ProjetoHistorico(Base):
       DateTime, default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False
   )
 
+  empresa = relationship("Empresa", back_populates="projetos")
   usuario = relationship("User", back_populates="projetos")
 
 
+def _migrar_schema_existente(target_engine) -> None:
+  """Adiciona colunas multi-empresa em bancos já existentes (SQLite ou PostgreSQL)."""
+  insp = inspect(target_engine)
+  tabelas = set(insp.get_table_names())
+
+  with target_engine.begin() as conn:
+    if "users" in tabelas:
+      cols_users = {c["name"] for c in insp.get_columns("users")}
+      if "empresa_id" not in cols_users:
+        conn.execute(text("ALTER TABLE users ADD COLUMN empresa_id INTEGER"))
+      if "role" not in cols_users:
+        conn.execute(
+            text("ALTER TABLE users ADD COLUMN role VARCHAR(30) DEFAULT 'usuario' NOT NULL")
+        )
+        # Promove administradores existentes para superadmin
+        conn.execute(
+            text("UPDATE users SET role = 'superadmin' WHERE is_admin = TRUE")
+            if target_engine.dialect.name == "postgresql"
+            else text("UPDATE users SET role = 'superadmin' WHERE is_admin = 1")
+        )
+
+    if "projetos_historico" in tabelas:
+      cols_proj = {c["name"] for c in insp.get_columns("projetos_historico")}
+      if "empresa_id" not in cols_proj:
+        conn.execute(
+            text("ALTER TABLE projetos_historico ADD COLUMN empresa_id INTEGER")
+        )
+
+
 def init_db(target_engine=None) -> None:
-  Base.metadata.create_all(bind=target_engine or engine)
+  eng = target_engine or engine
+  Base.metadata.create_all(bind=eng)
+  _migrar_schema_existente(eng)
 
 
 def get_db():

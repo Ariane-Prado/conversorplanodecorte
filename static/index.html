@@ -10,25 +10,81 @@
   <!-- Toast de notificações -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <!-- TELA DE LOGIN -->
+  <!-- TELA DE LOGIN / CADASTRO DE EMPRESA -->
   <main id="view-login" class="login-screen hidden">
     <div class="login-card">
       <div class="login-badge">🌐 Versão 100% Online</div>
       <h1>Conversor XML Promob / Start KNR</h1>
       <p class="subtitle">Gere planos de corte prontos para fábrica diretamente no navegador.</p>
 
-      <form id="form-login" class="stack-md">
-        <div class="field">
-          <label for="login-username">Usuário</label>
-          <input id="login-username" type="text" autocomplete="username" placeholder="Digite seu usuário" required />
-        </div>
-        <div class="field">
-          <label for="login-password">Senha</label>
-          <input id="login-password" type="password" autocomplete="current-password" placeholder="Digite sua senha" required />
-        </div>
-        <div id="login-error" class="alert alert-error hidden"></div>
-        <button id="btn-login" type="submit" class="btn btn-primary btn-lg btn-block">Entrar</button>
-      </form>
+      <!-- Formulário de Login -->
+      <div id="auth-panel-login">
+        <form id="form-login" class="stack-md">
+          <div class="field">
+            <label for="login-username">Usuário</label>
+            <input id="login-username" type="text" autocomplete="username" placeholder="Digite seu usuário" required />
+          </div>
+          <div class="field">
+            <label for="login-password">Senha</label>
+            <input id="login-password" type="password" autocomplete="current-password" placeholder="Digite sua senha" required />
+          </div>
+          <div id="login-error" class="alert alert-error hidden"></div>
+          <button id="btn-login" type="submit" class="btn btn-primary btn-lg btn-block">Entrar</button>
+        </form>
+
+        <div class="auth-divider"><span>ou</span></div>
+        <button id="btn-ir-cadastro" type="button" class="btn btn-outline btn-block">
+          🏢 Cadastrar minha empresa
+        </button>
+      </div>
+
+      <!-- Formulário de Cadastro de Empresa -->
+      <div id="auth-panel-register" class="hidden">
+        <form id="form-register" class="stack-sm">
+          <div class="field">
+            <label for="reg-empresa">Nome da Empresa / Marcenaria *</label>
+            <input id="reg-empresa" type="text" placeholder="Ex: Marcenaria Silva Ltda" required />
+          </div>
+          <div class="reg-grid-2">
+            <div class="field">
+              <label for="reg-cnpj">CNPJ (opcional)</label>
+              <input id="reg-cnpj" type="text" placeholder="00.000.000/0001-00" />
+            </div>
+            <div class="field">
+              <label for="reg-telefone">WhatsApp / Telefone</label>
+              <input id="reg-telefone" type="text" placeholder="(00) 99999-9999" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="reg-email">E-mail de contato (opcional)</label>
+            <input id="reg-email" type="text" placeholder="contato@empresa.com.br" />
+          </div>
+          <div class="field">
+            <label for="reg-responsavel">Seu nome completo *</label>
+            <input id="reg-responsavel" type="text" placeholder="Ex: Carlos Silva" required />
+          </div>
+          <div class="reg-grid-2">
+            <div class="field">
+              <label for="reg-username">Usuário (login) *</label>
+              <input id="reg-username" type="text" placeholder="Ex: carlos.silva" required />
+            </div>
+            <div class="field">
+              <label for="reg-password">Senha *</label>
+              <input id="reg-password" type="password" minlength="4" placeholder="Mín. 4 caracteres" required />
+            </div>
+          </div>
+
+          <div id="register-error" class="alert alert-error hidden"></div>
+          <div id="register-success" class="alert alert-success hidden"></div>
+
+          <button id="btn-register" type="submit" class="btn btn-primary btn-lg btn-block">
+            Enviar Cadastro para Aprovação
+          </button>
+          <button id="btn-voltar-login" type="button" class="btn btn-ghost btn-block">
+            ⬅️ Voltar para o Login
+          </button>
+        </form>
+      </div>
 
       <footer class="login-footer">
         Desenvolvido por Ariane Prado · <span class="app-version">v2.0.0</span>
@@ -50,6 +106,9 @@
         <nav class="nav-tabs">
           <button class="nav-tab active" data-tab="inicio">📋 Histórico</button>
           <button class="nav-tab" data-tab="novo">➕ Novo Projeto</button>
+          <button class="nav-tab hidden" id="nav-tab-empresas" data-tab="empresas">
+            🏢 Empresas <span id="badge-pendentes" class="badge-count hidden">0</span>
+          </button>
           <button class="nav-tab hidden" id="nav-tab-admin" data-tab="admin">👥 Usuários</button>
         </nav>
       </div>
@@ -239,12 +298,48 @@
         </div>
       </section>
 
-      <!-- ABA: ADMINISTRAÇÃO DE USUÁRIOS -->
+      <!-- ABA: EMPRESAS (APROVAÇÃO DO SUPERADMIN) -->
+      <section id="tab-empresas" class="tab-panel hidden">
+        <div class="hero-row">
+          <div>
+            <h2>Empresas Cadastradas</h2>
+            <p class="muted">Aprove ou recuse solicitações de cadastro. Somente empresas aprovadas podem acessar o sistema.</p>
+          </div>
+          <div class="segmented" id="emp-filtro-status">
+            <button type="button" class="seg-btn active" data-status="">Todas</button>
+            <button type="button" class="seg-btn" data-status="pendente">⏳ Pendentes</button>
+            <button type="button" class="seg-btn" data-status="aprovada">✅ Aprovadas</button>
+            <button type="button" class="seg-btn" data-status="suspensa">⏸️ Suspensas</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Empresa / CNPJ</th>
+                  <th>Responsável</th>
+                  <th>Contato</th>
+                  <th>Equipe / Projetos</th>
+                  <th>Status</th>
+                  <th class="text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody id="admin-empresas-tbody">
+                <tr><td colspan="6" class="empty-cell">Carregando empresas...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA: ADMINISTRAÇÃO DE USUÁRIOS (EMPRESA ADMIN OU SUPERADMIN) -->
       <section id="tab-admin" class="tab-panel hidden">
         <div class="hero-row">
           <div>
-            <h2>Gerenciamento de Usuários</h2>
-            <p class="muted">Cadastre quem tem permissão para acessar o sistema online.</p>
+            <h2 id="users-page-title">Gerenciamento de Usuários</h2>
+            <p id="users-page-sub" class="muted">Cadastre os colaboradores da sua empresa com acesso ao sistema.</p>
           </div>
         </div>
 
@@ -252,6 +347,12 @@
           <div class="card">
             <h3>➕ Novo Usuário</h3>
             <form id="form-new-user" class="stack-sm mt-sm">
+              <div class="field hidden" id="field-new-user-empresa">
+                <label for="new-user-empresa">Empresa</label>
+                <select id="new-user-empresa">
+                  <option value="">Sem empresa (Admin Geral)</option>
+                </select>
+              </div>
               <div class="field">
                 <label for="new-user-nome">Nome completo</label>
                 <input id="new-user-nome" type="text" placeholder="Ex: Maria Souza" required />
@@ -266,7 +367,7 @@
               </div>
               <label class="checkbox-label">
                 <input id="new-user-admin" type="checkbox" />
-                <span>Perfil de Administrador</span>
+                <span id="new-user-admin-label">Pode gerenciar usuários da empresa</span>
               </label>
               <button type="submit" class="btn btn-primary">Criar Usuário</button>
             </form>
@@ -280,6 +381,7 @@
                   <tr>
                     <th>Nome</th>
                     <th>Login</th>
+                    <th id="th-users-empresa">Empresa</th>
                     <th>Perfil</th>
                     <th>Status</th>
                     <th class="text-right">Ações</th>

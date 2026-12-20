@@ -1,4 +1,4 @@
-"""Servidor Web FastAPI do Conversor XML Promob / Start KNR (Versão 100% Online)."""
+"""Servidor Web FastAPI Multi-Empresa do Conversor XML Promob / Start KNR."""
 from contextlib import asynccontextmanager
 import io
 import json
@@ -12,11 +12,15 @@ from sqlalchemy.orm import Session
 
 from auth import (
     definir_cookie_sessao,
+    eh_admin_empresa,
+    eh_superadmin,
     garantir_admin_inicial,
     get_current_user,
     hash_password,
     limpar_cookie_sessao,
-    require_admin,
+    require_gestor_empresa,
+    require_superadmin,
+    verificar_status_empresa,
     verify_password,
 )
 from constantes import (
@@ -32,7 +36,21 @@ from conversor_core import (
     gerar_pacote_exportacao,
     processar_xml_bytes,
 )
-from database import ProjetoHistorico, SessionLocal, User, get_db, init_db
+from database import (
+    EMPRESA_APROVADA,
+    EMPRESA_PENDENTE,
+    EMPRESA_REJEITADA,
+    EMPRESA_SUSPENSA,
+    ROLE_EMPRESA_ADMIN,
+    ROLE_SUPERADMIN,
+    ROLE_USUARIO,
+    Empresa,
+    ProjetoHistorico,
+    SessionLocal,
+    User,
+    get_db,
+    init_db,
+)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -67,6 +85,16 @@ class LoginRequest(BaseModel):
   password: str = Field(..., min_length=1, max_length=200)
 
 
+class RegisterEmpresaRequest(BaseModel):
+  empresa_nome: str = Field(..., min_length=2, max_length=160)
+  cnpj: str = Field("", max_length=30)
+  email_contato: str = Field("", max_length=160)
+  telefone: str = Field("", max_length=40)
+  nome_responsavel: str = Field(..., min_length=2, max_length=120)
+  username: str = Field(..., min_length=2, max_length=80)
+  password: str = Field(..., min_length=4, max_length=200)
+
+
 class ChangePasswordRequest(BaseModel):
   senha_atual: str = Field(..., min_length=1)
   nova_senha: str = Field(..., min_length=4, max_length=200)
@@ -77,13 +105,24 @@ class CreateUserRequest(BaseModel):
   nome: str = Field(..., min_length=2, max_length=120)
   password: str = Field(..., min_length=4, max_length=200)
   is_admin: bool = False
+  role: str | None = None
+  empresa_id: int | None = None
 
 
 class UpdateUserRequest(BaseModel):
   nome: str | None = None
   password: str | None = None
   is_admin: bool | None = None
+  role: str | None = None
   ativo: bool | None = None
+
+
+class UpdateEmpresaRequest(BaseModel):
+  status: str | None = None
+  nome: str | None = None
+  cnpj: str | None = None
+  email_contato: str | None = None
+  telefone: str | None = None
 
 
 class ExportarRequest(BaseModel):
@@ -96,13 +135,41 @@ class ExportarRequest(BaseModel):
 
 
 def _serializar_usuario(user: User) -> dict:
+  super_flag = eh_superadmin(user)
+  emp_admin_flag = eh_admin_empresa(user)
   return {
       "id": user.id,
       "username": user.username,
       "nome": user.nome,
-      "is_admin": bool(user.is_admin),
+      "role": ROLE_SUPERADMIN if super_flag else (user.role or ROLE_USUARIO),
+      "is_superadmin": super_flag,
+      "is_empresa_admin": emp_admin_flag,
+      "is_admin": super_flag,
+      "empresa_id": user.empresa_id,
+      "empresa_nome": user.empresa.nome if user.empresa else None,
+      "empresa_status": user.empresa.status if user.empresa else None,
       "ativo": bool(user.ativo),
       "created_at": user.created_at.isoformat() if user.created_at else None,
+  }
+
+
+def _serializar_empresa(emp: Empresa) -> dict:
+  responsavel = next(
+      (u for u in emp.usuarios if u.role == ROLE_EMPRESA_ADMIN),
+      emp.usuarios[0] if emp.usuarios else None,
+  )
+  return {
+      "id": emp.id,
+      "nome": emp.nome,
+      "cnpj": emp.cnpj or "",
+      "email_contato": emp.email_contato or "",
+      "telefone": emp.telefone or "",
+      "status": emp.status,
+      "total_usuarios": len(emp.usuarios),
+      "total_projetos": len(emp.projetos),
+      "responsavel_nome": responsavel.nome if responsavel else "",
+      "responsavel_username": responsavel.username if responsavel else "",
+      "created_at": emp.created_at.isoformat() if emp.created_at else None,
   }
 
 
@@ -113,6 +180,8 @@ def _serializar_projeto(proj: ProjetoHistorico) -> dict:
     fornecedores = [proj.fornecedores_json]
   return {
       "id": proj.id,
+      "empresa_id": proj.empresa_id,
+      "empresa_nome": proj.empresa.nome if proj.empresa else "Admin Geral",
       "user_id": proj.user_id,
       "usuario_nome": proj.usuario.nome if proj.usuario else "",
       "usuario_username": proj.usuario.username if proj.usuario else "",
@@ -167,7 +236,54 @@ def obter_meta():
   }
 
 
-# --- Autenticação ---------------------------------------------------------
+# --- Autenticação & Cadastro Público de Empresas --------------------------
+
+
+@app.post("/api/auth/register", status_code=status.HTTP_201_CREATED)
+def cadastrar_empresa(payload: RegisterEmpresaRequest, db: Session = Depends(get_db)):
+  username = payload.username.strip().lower()
+  if " " in username:
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="O nome de usuário (login) não pode conter espaços.",
+    )
+  if db.query(User).filter(User.username == username).first():
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"O usuário '{username}' já está em uso. Escolha outro login.",
+    )
+
+  empresa = Empresa(
+      nome=payload.empresa_nome.strip(),
+      cnpj=payload.cnpj.strip(),
+      email_contato=payload.email_contato.strip(),
+      telefone=payload.telefone.strip(),
+      status=EMPRESA_PENDENTE,
+  )
+  db.add(empresa)
+  db.flush()
+
+  gestor = User(
+      empresa_id=empresa.id,
+      username=username,
+      nome=payload.nome_responsavel.strip(),
+      password_hash=hash_password(payload.password),
+      role=ROLE_EMPRESA_ADMIN,
+      is_admin=False,
+      ativo=True,
+  )
+  db.add(gestor)
+  db.commit()
+  db.refresh(empresa)
+
+  return {
+      "ok": True,
+      "mensagem": (
+          "Cadastro enviado com sucesso! Aguarde a aprovação do administrador"
+          " para acessar o sistema."
+      ),
+      "empresa": _serializar_empresa(empresa),
+  }
 
 
 @app.post("/api/auth/login")
@@ -182,8 +298,9 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
   if not user.ativo:
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail="Esta conta está desativada. Fale com o administrador.",
+        detail="Esta conta está desativada. Fale com o administrador da sua empresa.",
     )
+  verificar_status_empresa(user)
   definir_cookie_sessao(response, user.id)
   return {"usuario": _serializar_usuario(user)}
 
@@ -215,34 +332,143 @@ def alterar_senha(
   return {"ok": True}
 
 
-# --- Administração de Usuários --------------------------------------------
+# --- Painel do Superadmin: Aprovação e Gestão de Empresas -----------------
 
 
-@app.get("/api/admin/users")
-def listar_usuarios(
-    _admin: User = Depends(require_admin), db: Session = Depends(get_db)
+@app.get("/api/admin/empresas")
+def listar_empresas(
+    status_filtro: str = "",
+    _admin: User = Depends(require_superadmin),
+    db: Session = Depends(get_db),
 ):
-  users = db.query(User).order_by(User.id.asc()).all()
+  query = db.query(Empresa)
+  if status_filtro.strip():
+    query = query.filter(Empresa.status == status_filtro.strip())
+  empresas = query.order_by(Empresa.created_at.desc()).all()
+  pendentes = (
+      db.query(Empresa).filter(Empresa.status == EMPRESA_PENDENTE).count()
+  )
+  return {
+      "empresas": [_serializar_empresa(e) for e in empresas],
+      "pendentes": pendentes,
+  }
+
+
+@app.patch("/api/admin/empresas/{empresa_id}")
+def atualizar_empresa(
+    empresa_id: int,
+    payload: UpdateEmpresaRequest,
+    _admin: User = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+):
+  emp = db.query(Empresa).filter(Empresa.id == empresa_id).first()
+  if not emp:
+    raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+
+  status_validos = {
+      EMPRESA_PENDENTE,
+      EMPRESA_APROVADA,
+      EMPRESA_REJEITADA,
+      EMPRESA_SUSPENSA,
+  }
+  if payload.status is not None:
+    if payload.status not in status_validos:
+      raise HTTPException(status_code=400, detail="Status de empresa inválido.")
+    emp.status = payload.status
+  if payload.nome is not None and payload.nome.strip():
+    emp.nome = payload.nome.strip()
+  if payload.cnpj is not None:
+    emp.cnpj = payload.cnpj.strip()
+  if payload.email_contato is not None:
+    emp.email_contato = payload.email_contato.strip()
+  if payload.telefone is not None:
+    emp.telefone = payload.telefone.strip()
+
+  db.commit()
+  db.refresh(emp)
+  return {"empresa": _serializar_empresa(emp)}
+
+
+@app.delete("/api/admin/empresas/{empresa_id}")
+def excluir_empresa(
+    empresa_id: int,
+    _admin: User = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+):
+  emp = db.query(Empresa).filter(Empresa.id == empresa_id).first()
+  if not emp:
+    raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+  db.delete(emp)
+  db.commit()
+  return {"ok": True}
+
+
+# --- Gestão de Usuários da Empresa (Empresa Admin + Superadmin) -----------
+
+
+@app.get("/api/empresa/users")
+def listar_usuarios_empresa(
+    empresa_id: int | None = None,
+    gestor: User = Depends(require_gestor_empresa),
+    db: Session = Depends(get_db),
+):
+  query = db.query(User)
+  if eh_superadmin(gestor):
+    if empresa_id is not None:
+      query = query.filter(User.empresa_id == empresa_id)
+  else:
+    query = query.filter(User.empresa_id == gestor.empresa_id)
+  users = query.order_by(User.id.asc()).all()
   return {"usuarios": [_serializar_usuario(u) for u in users]}
 
 
-@app.post("/api/admin/users", status_code=status.HTTP_201_CREATED)
-def criar_usuario(
+@app.post("/api/empresa/users", status_code=status.HTTP_201_CREATED)
+def criar_usuario_empresa(
     payload: CreateUserRequest,
-    _admin: User = Depends(require_admin),
+    gestor: User = Depends(require_gestor_empresa),
     db: Session = Depends(get_db),
 ):
   username = payload.username.strip().lower()
+  if " " in username:
+    raise HTTPException(
+        status_code=400, detail="O usuário (login) não pode conter espaços."
+    )
   if db.query(User).filter(User.username == username).first():
     raise HTTPException(
         status_code=status.HTTP_409_CONFLICT,
         detail=f"Já existe um usuário com login '{username}'.",
     )
+
+  if eh_superadmin(gestor):
+    alvo_empresa_id = payload.empresa_id
+    if alvo_empresa_id is not None:
+      emp = db.query(Empresa).filter(Empresa.id == alvo_empresa_id).first()
+      if not emp:
+        raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+    if payload.role in (ROLE_SUPERADMIN, ROLE_EMPRESA_ADMIN, ROLE_USUARIO):
+      role = payload.role
+    else:
+      role = ROLE_SUPERADMIN if (payload.is_admin and alvo_empresa_id is None) else (
+          ROLE_EMPRESA_ADMIN if payload.is_admin else ROLE_USUARIO
+      )
+    if role == ROLE_SUPERADMIN:
+      alvo_empresa_id = None
+  else:
+    # Admin de empresa só cria usuários dentro da própria empresa
+    alvo_empresa_id = gestor.empresa_id
+    role = (
+        ROLE_EMPRESA_ADMIN
+        if (payload.role == ROLE_EMPRESA_ADMIN or payload.is_admin)
+        else ROLE_USUARIO
+    )
+
   novo = User(
+      empresa_id=alvo_empresa_id,
       username=username,
       nome=payload.nome.strip(),
       password_hash=hash_password(payload.password),
-      is_admin=payload.is_admin,
+      role=role,
+      is_admin=(role == ROLE_SUPERADMIN),
       ativo=True,
   )
   db.add(novo)
@@ -251,17 +477,25 @@ def criar_usuario(
   return {"usuario": _serializar_usuario(novo)}
 
 
-@app.patch("/api/admin/users/{user_id}")
-def atualizar_usuario(
+@app.patch("/api/empresa/users/{user_id}")
+def atualizar_usuario_empresa(
     user_id: int,
     payload: UpdateUserRequest,
-    admin: User = Depends(require_admin),
+    gestor: User = Depends(require_gestor_empresa),
     db: Session = Depends(get_db),
 ):
   alvo = db.query(User).filter(User.id == user_id).first()
   if not alvo:
     raise HTTPException(status_code=404, detail="Usuário não encontrado.")
-  if alvo.id == admin.id and payload.ativo is False:
+
+  if not eh_superadmin(gestor):
+    if alvo.empresa_id != gestor.empresa_id or eh_superadmin(alvo):
+      raise HTTPException(
+          status_code=403,
+          detail="Você só pode gerenciar usuários da sua própria empresa.",
+      )
+
+  if alvo.id == gestor.id and payload.ativo is False:
     raise HTTPException(
         status_code=400, detail="Você não pode desativar sua própria conta."
     )
@@ -269,35 +503,104 @@ def atualizar_usuario(
     alvo.nome = payload.nome.strip()
   if payload.password is not None and payload.password.strip():
     alvo.password_hash = hash_password(payload.password.strip())
-  if payload.is_admin is not None:
-    if alvo.id == admin.id and not payload.is_admin:
-      raise HTTPException(
-          status_code=400, detail="Você não pode remover seu próprio perfil de admin."
-      )
-    alvo.is_admin = payload.is_admin
   if payload.ativo is not None:
     alvo.ativo = payload.ativo
+
+  if payload.role is not None or payload.is_admin is not None:
+    if eh_superadmin(gestor):
+      novo_role = payload.role or (
+          ROLE_SUPERADMIN if (payload.is_admin and alvo.empresa_id is None) else (
+              ROLE_EMPRESA_ADMIN if payload.is_admin else ROLE_USUARIO
+          )
+      )
+      if alvo.id == gestor.id and novo_role != ROLE_SUPERADMIN:
+        raise HTTPException(
+            status_code=400, detail="Você não pode remover seu perfil de superadmin."
+        )
+      if novo_role in (ROLE_SUPERADMIN, ROLE_EMPRESA_ADMIN, ROLE_USUARIO):
+        alvo.role = novo_role
+        alvo.is_admin = (novo_role == ROLE_SUPERADMIN)
+    else:
+      novo_role = (
+          ROLE_EMPRESA_ADMIN
+          if (payload.role == ROLE_EMPRESA_ADMIN or payload.is_admin)
+          else ROLE_USUARIO
+      )
+      if alvo.id == gestor.id and novo_role != ROLE_EMPRESA_ADMIN:
+        raise HTTPException(
+            status_code=400,
+            detail="Você não pode remover seu próprio perfil de administrador da empresa.",
+        )
+      alvo.role = novo_role
+
   db.commit()
   db.refresh(alvo)
   return {"usuario": _serializar_usuario(alvo)}
 
 
-@app.delete("/api/admin/users/{user_id}")
-def excluir_usuario(
+@app.delete("/api/empresa/users/{user_id}")
+def excluir_usuario_empresa(
     user_id: int,
-    admin: User = Depends(require_admin),
+    gestor: User = Depends(require_gestor_empresa),
     db: Session = Depends(get_db),
 ):
-  if user_id == admin.id:
+  if user_id == gestor.id:
     raise HTTPException(
         status_code=400, detail="Você não pode excluir sua própria conta."
     )
   alvo = db.query(User).filter(User.id == user_id).first()
   if not alvo:
     raise HTTPException(status_code=404, detail="Usuário não encontrado.")
+  if not eh_superadmin(gestor) and (
+      alvo.empresa_id != gestor.empresa_id or eh_superadmin(alvo)
+  ):
+    raise HTTPException(
+        status_code=403,
+        detail="Você só pode excluir usuários da sua própria empresa.",
+    )
   db.delete(alvo)
   db.commit()
   return {"ok": True}
+
+
+# --- Rotas legadas /api/admin/users (compatibilidade com superadmin) ------
+
+
+@app.get("/api/admin/users")
+def listar_usuarios_admin(
+    admin: User = Depends(require_superadmin), db: Session = Depends(get_db)
+):
+  return listar_usuarios_empresa(empresa_id=None, gestor=admin, db=db)
+
+
+@app.post("/api/admin/users", status_code=status.HTTP_201_CREATED)
+def criar_usuario_admin(
+    payload: CreateUserRequest,
+    admin: User = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+):
+  return criar_usuario_empresa(payload=payload, gestor=admin, db=db)
+
+
+@app.patch("/api/admin/users/{user_id}")
+def atualizar_usuario_admin(
+    user_id: int,
+    payload: UpdateUserRequest,
+    admin: User = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+):
+  return atualizar_usuario_empresa(
+      user_id=user_id, payload=payload, gestor=admin, db=db
+  )
+
+
+@app.delete("/api/admin/users/{user_id}")
+def excluir_usuario_admin(
+    user_id: int,
+    admin: User = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+):
+  return excluir_usuario_empresa(user_id=user_id, gestor=admin, db=db)
 
 
 # --- Conversão XML & Exportação -------------------------------------------
@@ -376,6 +679,7 @@ def exportar_excel(
 
   total_pecas = calcular_total_pecas(payload.colunas, payload.linhas)
   projeto = ProjetoHistorico(
+      empresa_id=user.empresa_id,
       user_id=user.id,
       nome_xml=payload.nome_xml,
       cliente=payload.cliente.strip(),
@@ -392,7 +696,7 @@ def exportar_excel(
   return _streaming_download(data, filename, media_type)
 
 
-# --- Histórico no Servidor ------------------------------------------------
+# --- Histórico Isolado por Empresa ----------------------------------------
 
 
 @app.get("/api/historico")
@@ -403,8 +707,13 @@ def listar_historico(
     db: Session = Depends(get_db),
 ):
   query = db.query(ProjetoHistorico)
+  # Isolamento por empresa: usuários de empresa só enxergam projetos da própria empresa
+  if not eh_superadmin(user):
+    query = query.filter(ProjetoHistorico.empresa_id == user.empresa_id)
+
   if escopo == "meus":
     query = query.filter(ProjetoHistorico.user_id == user.id)
+
   if busca.strip():
     termo = f"%{busca.strip()}%"
     query = query.filter(
@@ -419,12 +728,16 @@ def listar_historico(
 @app.get("/api/historico/{projeto_id}/download")
 def baixar_do_historico(
     projeto_id: int,
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
   proj = db.query(ProjetoHistorico).filter(ProjetoHistorico.id == projeto_id).first()
   if not proj:
     raise HTTPException(status_code=404, detail="Projeto não encontrado.")
+  if not eh_superadmin(user) and proj.empresa_id != user.empresa_id:
+    raise HTTPException(
+        status_code=403, detail="Você não tem acesso a projetos de outra empresa."
+    )
   colunas = json.loads(proj.colunas_json)
   linhas = json.loads(proj.linhas_json)
   fornecedores = json.loads(proj.fornecedores_json)
@@ -447,10 +760,15 @@ def excluir_do_historico(
   proj = db.query(ProjetoHistorico).filter(ProjetoHistorico.id == projeto_id).first()
   if not proj:
     raise HTTPException(status_code=404, detail="Projeto não encontrado.")
-  if proj.user_id != user.id and not user.is_admin:
+  pode_excluir = (
+      eh_superadmin(user)
+      or proj.user_id == user.id
+      or (eh_admin_empresa(user) and proj.empresa_id == user.empresa_id)
+  )
+  if not pode_excluir:
     raise HTTPException(
         status_code=403,
-        detail="Você só pode excluir projetos criados por você.",
+        detail="Você não tem permissão para excluir este projeto.",
     )
   db.delete(proj)
   db.commit()

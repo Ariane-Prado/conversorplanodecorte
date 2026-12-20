@@ -4,6 +4,8 @@ const state = {
   meta: null,
   usuario: null,
   histEscopo: "todos",
+  empStatusFiltro: "",
+  empresasCache: [],
   arquivoXml: null,
   cantoLModulos: [],
   cantoLMargens: {}, // { nomeModulo: 0 | 50 | 100 }
@@ -115,6 +117,9 @@ function exibirLogin() {
   state.usuario = null;
   $("#app-shell").classList.add("hidden");
   $("#view-login").classList.remove("hidden");
+  $("#auth-panel-register").classList.add("hidden");
+  $("#auth-panel-login").classList.remove("hidden");
+  $("#login-error").classList.add("hidden");
   $("#login-password").value = "";
   $("#login-username").focus();
 }
@@ -123,8 +128,33 @@ function entrarNoApp(usuario) {
   state.usuario = usuario;
   $("#view-login").classList.add("hidden");
   $("#app-shell").classList.remove("hidden");
-  $("#user-badge").textContent = `${usuario.nome} (${usuario.username})${usuario.is_admin ? " · Admin" : ""}`;
-  $("#nav-tab-admin").classList.toggle("hidden", !usuario.is_admin);
+
+  const sufixo = usuario.is_superadmin
+    ? " · Admin Geral"
+    : usuario.empresa_nome
+      ? ` · ${usuario.empresa_nome}${usuario.is_empresa_admin ? " (Gestor)" : ""}`
+      : "";
+  $("#user-badge").textContent = `${usuario.nome}${sufixo}`;
+
+  const podeGerirUsuarios = Boolean(usuario.is_superadmin || usuario.is_empresa_admin);
+  $("#nav-tab-empresas").classList.toggle("hidden", !usuario.is_superadmin);
+  $("#nav-tab-admin").classList.toggle("hidden", !podeGerirUsuarios);
+
+  if (usuario.is_superadmin) {
+    $("#users-page-title").textContent = "Usuários do Sistema";
+    $("#users-page-sub").textContent = "Gerencie usuários de todas as empresas ou crie novos administradores.";
+    $("#field-new-user-empresa").classList.remove("hidden");
+    $("#th-users-empresa").classList.remove("hidden");
+    $("#new-user-admin-label").textContent = "Perfil Administrador (Gestor da Empresa ou Admin Geral)";
+    carregarEmpresasAdmin(true);
+  } else {
+    $("#users-page-title").textContent = `Equipe — ${usuario.empresa_nome || "Minha Empresa"}`;
+    $("#users-page-sub").textContent = "Adicione e gerencie os colaboradores da sua empresa com acesso ao sistema.";
+    $("#field-new-user-empresa").classList.add("hidden");
+    $("#th-users-empresa").classList.add("hidden");
+    $("#new-user-admin-label").textContent = "Pode gerenciar usuários da empresa";
+  }
+
   mudarAba("inicio");
   carregarHistorico();
 }
@@ -147,7 +177,10 @@ function mudarAba(nome) {
   if (alvo) alvo.classList.remove("hidden");
 
   if (nome === "inicio") carregarHistorico();
-  if (nome === "admin" && state.usuario?.is_admin) carregarUsuariosAdmin();
+  if (nome === "empresas" && state.usuario?.is_superadmin) carregarEmpresasAdmin();
+  if (nome === "admin" && (state.usuario?.is_superadmin || state.usuario?.is_empresa_admin)) {
+    carregarUsuariosAdmin();
+  }
 }
 
 // --- Eventos globais ------------------------------------------------------
@@ -185,6 +218,76 @@ function vincularEventos() {
       btn.disabled = false;
       btn.textContent = "Entrar";
     }
+  });
+
+  // Alternar Login <-> Cadastro de Empresa
+  $("#btn-ir-cadastro").addEventListener("click", () => {
+    $("#auth-panel-login").classList.add("hidden");
+    $("#auth-panel-register").classList.remove("hidden");
+    $("#register-error").classList.add("hidden");
+    $("#register-success").classList.add("hidden");
+    $("#form-register").reset();
+    $("#reg-empresa").focus();
+  });
+  $("#btn-voltar-login").addEventListener("click", () => {
+    $("#auth-panel-register").classList.add("hidden");
+    $("#auth-panel-login").classList.remove("hidden");
+    $("#login-error").classList.add("hidden");
+    $("#login-username").focus();
+  });
+
+  $("#form-register").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errBox = $("#register-error");
+    const okBox = $("#register-success");
+    errBox.classList.add("hidden");
+    okBox.classList.add("hidden");
+    const btn = $("#btn-register");
+    btn.disabled = true;
+    btn.textContent = "Enviando...";
+    try {
+      const resp = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          empresa_nome: $("#reg-empresa").value.trim(),
+          cnpj: $("#reg-cnpj").value.trim(),
+          telefone: $("#reg-telefone").value.trim(),
+          email_contato: $("#reg-email").value.trim(),
+          nome_responsavel: $("#reg-responsavel").value.trim(),
+          username: $("#reg-username").value.trim(),
+          password: $("#reg-password").value,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        errBox.textContent = data.detail || "Erro ao enviar cadastro.";
+        errBox.classList.remove("hidden");
+        return;
+      }
+      $("#form-register").reset();
+      okBox.textContent =
+        data.mensagem ||
+        "Cadastro enviado! Aguarde a aprovação do administrador para entrar.";
+      okBox.classList.remove("hidden");
+    } catch {
+      errBox.textContent = "Não foi possível conectar ao servidor.";
+      errBox.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Enviar Cadastro para Aprovação";
+    }
+  });
+
+  // Filtro de status de empresas (Superadmin)
+  $("#emp-filtro-status").addEventListener("click", (e) => {
+    const btn = e.target.closest(".seg-btn");
+    if (!btn) return;
+    state.empStatusFiltro = btn.dataset.status;
+    $$("#emp-filtro-status .seg-btn").forEach((b) =>
+      b.classList.toggle("active", b === btn)
+    );
+    carregarEmpresasAdmin();
   });
 
   // Logout
@@ -313,7 +416,9 @@ async function carregarHistorico() {
     tbody.innerHTML = projetos
       .map((p) => {
         const podeExcluir =
-          state.usuario?.is_admin || p.user_id === state.usuario?.id;
+          state.usuario?.is_superadmin ||
+          state.usuario?.is_empresa_admin ||
+          p.user_id === state.usuario?.id;
         return `
           <tr>
             <td>
@@ -929,12 +1034,158 @@ async function exportarExcel() {
   }
 }
 
-// --- Administração de Usuários --------------------------------------------
+// --- Administração de Empresas (Superadmin) -------------------------------
+
+function badgeStatusEmpresa(st) {
+  if (st === "aprovada") return '<span class="pill pill-ok">Aprovada</span>';
+  if (st === "pendente") return '<span class="pill pill-warn">⏳ Pendente</span>';
+  if (st === "suspensa") return '<span class="pill pill-off">Suspensa</span>';
+  if (st === "rejeitada") return '<span class="pill pill-off">Recusada</span>';
+  return `<span class="pill pill-neutral">${escapeHtml(st)}</span>`;
+}
+
+async function carregarEmpresasAdmin(apenasBadge = false) {
+  try {
+    const params = new URLSearchParams();
+    if (!apenasBadge && state.empStatusFiltro) {
+      params.set("status_filtro", state.empStatusFiltro);
+    }
+    const resp = await apiFetch(`/api/admin/empresas?${params.toString()}`);
+    const data = await resp.json();
+    const empresas = data.empresas || [];
+    const pendentes = data.pendentes || 0;
+
+    const badge = $("#badge-pendentes");
+    if (pendentes > 0) {
+      badge.textContent = String(pendentes);
+      badge.classList.remove("hidden");
+    } else {
+      badge.classList.add("hidden");
+    }
+
+    if (!state.empStatusFiltro) {
+      state.empresasCache = empresas;
+      preencherSelectEmpresas(empresas);
+    }
+
+    if (apenasBadge) return;
+
+    const tbody = $("#admin-empresas-tbody");
+    if (!empresas.length) {
+      tbody.innerHTML =
+        '<tr><td colspan="6" class="empty-cell">Nenhuma empresa encontrada.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = empresas
+      .map((emp) => {
+        let acoes = "";
+        if (emp.status === "pendente") {
+          acoes += `<button class="btn btn-primary btn-sm" onclick="alterarStatusEmpresa(${emp.id}, 'aprovada')">✅ Aprovar</button> `;
+          acoes += `<button class="btn btn-danger-outline btn-sm" onclick="alterarStatusEmpresa(${emp.id}, 'rejeitada')">❌ Recusar</button> `;
+        } else if (emp.status === "aprovada") {
+          acoes += `<button class="btn btn-warn-outline btn-sm" onclick="alterarStatusEmpresa(${emp.id}, 'suspensa')">⏸️ Suspender</button> `;
+        } else {
+          acoes += `<button class="btn btn-primary btn-sm" onclick="alterarStatusEmpresa(${emp.id}, 'aprovada')">✅ Aprovar</button> `;
+        }
+        acoes += `<button class="btn btn-danger-outline btn-sm" onclick="excluirEmpresaAdmin(${emp.id}, '${escapeHtml(emp.nome)}')" title="Excluir empresa">🗑️</button>`;
+
+        const contato = [emp.email_contato, emp.telefone].filter(Boolean).join(" · ") || "-";
+        return `
+          <tr>
+            <td>
+              <strong>${escapeHtml(emp.nome)}</strong>
+              ${emp.cnpj ? `<div class="muted small">CNPJ: ${escapeHtml(emp.cnpj)}</div>` : ""}
+            </td>
+            <td>
+              ${escapeHtml(emp.responsavel_nome || "-")}
+              <div class="muted small">${escapeHtml(emp.responsavel_username || "")}</div>
+            </td>
+            <td>${escapeHtml(contato)}</td>
+            <td>${emp.total_usuarios} usuário(s) · ${emp.total_projetos} projeto(s)</td>
+            <td>${badgeStatusEmpresa(emp.status)}</td>
+            <td class="text-right">${acoes}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  } catch (err) {
+    if (!apenasBadge) {
+      $("#admin-empresas-tbody").innerHTML = `<tr><td colspan="6" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+}
+
+function preencherSelectEmpresas(empresas) {
+  const sel = $("#new-user-empresa");
+  if (!sel) return;
+  const atual = sel.value;
+  sel.innerHTML = '<option value="">Sem empresa (Admin Geral)</option>';
+  for (const emp of empresas) {
+    const opt = document.createElement("option");
+    opt.value = String(emp.id);
+    opt.textContent = `${emp.nome} (${emp.status})`;
+    sel.appendChild(opt);
+  }
+  sel.value = atual;
+}
+
+window.alterarStatusEmpresa = async function (id, novoStatus) {
+  try {
+    const resp = await apiFetch(`/api/admin/empresas/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: novoStatus }),
+    });
+    const d = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      showToast(d.detail || "Erro ao atualizar empresa.", "error");
+      return;
+    }
+    const msgs = {
+      aprovada: "Empresa aprovada! Ela já pode acessar o sistema.",
+      rejeitada: "Cadastro da empresa recusado.",
+      suspensa: "Acesso da empresa suspenso.",
+    };
+    showToast(msgs[novoStatus] || "Status atualizado.", "success");
+    carregarEmpresasAdmin();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+};
+
+window.excluirEmpresaAdmin = async function (id, nome) {
+  if (!confirm(`Excluir permanentemente a empresa '${nome}', seus usuários e histórico?`)) return;
+  try {
+    const resp = await apiFetch(`/api/admin/empresas/${id}`, { method: "DELETE" });
+    if (!resp.ok) {
+      const d = await resp.json().catch(() => ({}));
+      showToast(d.detail || "Erro ao excluir empresa.", "error");
+      return;
+    }
+    showToast(`Empresa '${nome}' excluída.`, "success");
+    carregarEmpresasAdmin();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+};
+
+// --- Administração de Usuários (Empresa Admin + Superadmin) ---------------
+
+function rotuloPerfil(u) {
+  if (u.is_superadmin) return "Admin Geral";
+  if (u.is_empresa_admin) return "Gestor da Empresa";
+  return "Usuário";
+}
 
 async function carregarUsuariosAdmin() {
   const tbody = $("#admin-users-tbody");
+  const mostrarColEmpresa = Boolean(state.usuario?.is_superadmin);
+  if (mostrarColEmpresa && !state.empresasCache.length) {
+    await carregarEmpresasAdmin(true);
+  }
   try {
-    const resp = await apiFetch("/api/admin/users");
+    const resp = await apiFetch("/api/empresa/users");
     const data = await resp.json();
     const usuarios = data.usuarios || [];
     tbody.innerHTML = usuarios
@@ -944,7 +1195,8 @@ async function carregarUsuariosAdmin() {
           <tr>
             <td><strong>${escapeHtml(u.nome)}</strong></td>
             <td>${escapeHtml(u.username)}</td>
-            <td>${u.is_admin ? "Admin" : "Usuário"}</td>
+            ${mostrarColEmpresa ? `<td>${escapeHtml(u.empresa_nome || "Admin Geral")}</td>` : ""}
+            <td>${rotuloPerfil(u)}</td>
             <td><span class="pill ${u.ativo ? "pill-ok" : "pill-off"}">${u.ativo ? "Ativo" : "Inativo"}</span></td>
             <td class="text-right">
               <button class="btn btn-outline btn-sm" onclick="resetarSenhaUsuario(${u.id}, '${escapeHtml(u.username)}')">🔑 Senha</button>
@@ -960,22 +1212,27 @@ async function carregarUsuariosAdmin() {
       })
       .join("");
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${mostrarColEmpresa ? 6 : 5}" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
   }
 }
 
 async function criarUsuarioAdmin(e) {
   e.preventDefault();
+  const payload = {
+    nome: $("#new-user-nome").value.trim(),
+    username: $("#new-user-login").value.trim(),
+    password: $("#new-user-pass").value,
+    is_admin: $("#new-user-admin").checked,
+  };
+  if (state.usuario?.is_superadmin) {
+    const empVal = $("#new-user-empresa").value;
+    if (empVal) payload.empresa_id = parseInt(empVal, 10);
+  }
   try {
-    const resp = await apiFetch("/api/admin/users", {
+    const resp = await apiFetch("/api/empresa/users", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        nome: $("#new-user-nome").value.trim(),
-        username: $("#new-user-login").value.trim(),
-        password: $("#new-user-pass").value,
-        is_admin: $("#new-user-admin").checked,
-      }),
+      body: JSON.stringify(payload),
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
@@ -992,7 +1249,7 @@ async function criarUsuarioAdmin(e) {
 
 window.alternarAtivoUsuario = async function (id, novoAtivo) {
   try {
-    const resp = await apiFetch(`/api/admin/users/${id}`, {
+    const resp = await apiFetch(`/api/empresa/users/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ativo: novoAtivo }),
@@ -1013,7 +1270,7 @@ window.resetarSenhaUsuario = async function (id, username) {
   const nova = prompt(`Digite a nova senha para '${username}' (mínimo 4 caracteres):`);
   if (!nova || nova.trim().length < 4) return;
   try {
-    const resp = await apiFetch(`/api/admin/users/${id}`, {
+    const resp = await apiFetch(`/api/empresa/users/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ password: nova.trim() }),
@@ -1032,7 +1289,7 @@ window.resetarSenhaUsuario = async function (id, username) {
 window.excluirUsuarioAdmin = async function (id, username) {
   if (!confirm(`Excluir permanentemente o usuário '${username}' e seus projetos?`)) return;
   try {
-    const resp = await apiFetch(`/api/admin/users/${id}`, { method: "DELETE" });
+    const resp = await apiFetch(`/api/empresa/users/${id}`, { method: "DELETE" });
     if (!resp.ok) {
       const d = await resp.json().catch(() => ({}));
       showToast(d.detail || "Erro ao excluir usuário.", "error");
