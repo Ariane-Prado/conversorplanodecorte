@@ -465,3 +465,49 @@ def calcular_total_pecas(colunas: list[str], linhas_valores: list[dict]) -> int:
     except (ValueError, TypeError):
       pass
   return total
+
+
+def gerar_tsv_cortecloud(colunas: list[str], linhas_valores: list[dict]) -> str:
+  """Gera texto separado por TAB (sem cabeçalho) pronto para colar no Cortecloud.
+
+  Ordem de colunas padrão do Cortecloud:
+  Quantidade | Comprimento | Largura | Função | Fita C1 | Fita C2 | Fita L1 | Fita L2 | Material | Complemento | Girar
+  """
+  if not linhas_valores:
+    raise ValueError("Não há peças para enviar ao Cortecloud.")
+
+  eh_tmk = "COMP\n2750" in colunas or "QUANT" in colunas
+  linhas_tsv = []
+
+  def _limpar(val) -> str:
+    if val is None:
+      return ""
+    s = str(val).replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()
+    return s
+
+  for row in linhas_valores:
+    if eh_tmk:
+      cor = _limpar(row.get("COR MDF", ""))
+      esp = _limpar(row.get("ESP MDF", ""))
+      mat = f"{cor} {esp}".strip()
+      esp_fita = _limpar(row.get("ESP FITA", ""))
+      fita_lbl = f"Fita {esp_fita}".strip() if esp_fita else "x"
+      campos = [
+          _limpar(row.get("QUANT", "1")),
+          _limpar(row.get("COMP\n2750", "0")),
+          _limpar(row.get("LARG\n1840", "0")),
+          _limpar(row.get("NOME DA PEÇA", "")),
+          fita_lbl if _limpar(row.get("FITA \n1ª COMP ", "")) else "",
+          fita_lbl if _limpar(row.get("FITA \n2ª COMP ", "")) else "",
+          fita_lbl if _limpar(row.get("FITA \n1ª LARG", "")) else "",
+          fita_lbl if _limpar(row.get("FITA \n2ª LARG", "")) else "",
+          mat,
+          _limpar(row.get("OBS 1", "")),
+          "NÃO",
+      ]
+    else:
+      campos = [_limpar(row.get(col, "")) for col in COLUNAS_PADRAO]
+    linhas_tsv.append("\t".join(campos))
+
+  return "\n".join(linhas_tsv)
+

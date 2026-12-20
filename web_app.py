@@ -34,6 +34,7 @@ from conversor_core import (
     analisar_xml_bytes,
     calcular_total_pecas,
     gerar_pacote_exportacao,
+    gerar_tsv_cortecloud,
     processar_xml_bytes,
 )
 from database import (
@@ -220,7 +221,10 @@ def index():
   index_path = os.path.join(STATIC_DIR, "index.html")
   if not os.path.exists(index_path):
     raise HTTPException(status_code=404, detail="Interface web não encontrada.")
-  return FileResponse(index_path)
+  return FileResponse(
+      index_path,
+      headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+  )
 
 
 @app.get("/api/meta")
@@ -694,6 +698,73 @@ def exportar_excel(
   db.commit()
 
   return _streaming_download(data, filename, media_type)
+
+
+@app.post("/api/cortecloud/preparar")
+def preparar_cortecloud(
+    payload: ExportarRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+  try:
+    tsv = gerar_tsv_cortecloud(payload.colunas, payload.linhas)
+  except ValueError as exc:
+    raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+  total_pecas = calcular_total_pecas(payload.colunas, payload.linhas)
+  fornecedores = payload.fornecedores or ["Cortecloud"]
+  projeto = ProjetoHistorico(
+      empresa_id=user.empresa_id,
+      user_id=user.id,
+      nome_xml=payload.nome_xml,
+      cliente=payload.cliente.strip(),
+      ambiente=payload.ambiente.strip(),
+      fornecedores_json=json.dumps(fornecedores, ensure_ascii=False),
+      total_linhas=len(payload.linhas),
+      total_pecas=total_pecas,
+      colunas_json=json.dumps(payload.colunas, ensure_ascii=False),
+      linhas_json=json.dumps(payload.linhas, ensure_ascii=False),
+  )
+  db.add(projeto)
+  db.commit()
+  db.refresh(projeto)
+
+  return {
+      "ok": True,
+      "projeto_id": projeto.id,
+      "total_linhas": len(payload.linhas),
+      "total_pecas": total_pecas,
+      "tsv": tsv,
+      "url_cortecloud": "https://cortecloud.com.br",
+  }
+
+
+@app.get("/api/historico/{projeto_id}/cortecloud")
+def obter_tsv_historico_cortecloud(
+    projeto_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+  proj = db.query(ProjetoHistorico).filter(ProjetoHistorico.id == projeto_id).first()
+  if not proj:
+    raise HTTPException(status_code=404, detail="Projeto não encontrado.")
+  if not eh_superadmin(user) and proj.empresa_id != user.empresa_id:
+    raise HTTPException(
+        status_code=403, detail="Você não tem acesso a projetos de outra empresa."
+    )
+  colunas = json.loads(proj.colunas_json)
+  linhas = json.loads(proj.linhas_json)
+  tsv = gerar_tsv_cortecloud(colunas, linhas)
+  return {
+      "ok": True,
+      "projeto_id": proj.id,
+      "cliente": proj.cliente,
+      "ambiente": proj.ambiente,
+      "total_linhas": proj.total_linhas,
+      "total_pecas": proj.total_pecas,
+      "tsv": tsv,
+      "url_cortecloud": "https://cortecloud.com.br",
+  }
 
 
 # --- Histórico Isolado por Empresa ----------------------------------------

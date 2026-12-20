@@ -389,7 +389,21 @@ function vincularEventos() {
   });
   $("#chk-fundo-8mm").addEventListener("change", sincronizarAjustesRevisao);
   $("#chk-cf-menos-3mm").addEventListener("change", sincronizarAjustesRevisao);
+  $("#btn-enviar-cortecloud").addEventListener("click", enviarParaCortecloud);
   $("#btn-exportar-excel").addEventListener("click", exportarExcel);
+
+  // Modal Cortecloud
+  $("#btn-close-cortecloud").addEventListener("click", () =>
+    $("#modal-cortecloud").classList.add("hidden")
+  );
+  $("#btn-cc-copiar").addEventListener("click", async () => {
+    const tsv = $("#cc-tsv-preview").value;
+    const copiou = await copiarTexto(tsv);
+    showToast(
+      copiou ? "Peças copiadas novamente!" : "Selecione o texto e pressione Ctrl+C.",
+      copiou ? "success" : "error"
+    );
+  });
 
   // Admin usuários
   $("#form-new-user").addEventListener("submit", criarUsuarioAdmin);
@@ -431,6 +445,7 @@ async function carregarHistorico() {
             <td>${escapeHtml(p.usuario_nome || p.usuario_username)}</td>
             <td>${formatarData(p.created_at)}</td>
             <td class="text-right">
+              <button class="btn btn-primary btn-sm" onclick="enviarHistoricoCortecloud(${p.id})" title="Copiar peças e abrir no Cortecloud">🚀 Cortecloud</button>
               <button class="btn btn-blue btn-sm" onclick="baixarHistorico(${p.id})">⬇️ Excel</button>
               ${
                 podeExcluir
@@ -984,6 +999,99 @@ async function salvarBlobDeResposta(resp, fallbackName) {
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+async function copiarTexto(texto) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(texto);
+      return true;
+    }
+  } catch {
+    // fallback abaixo
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = texto;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+async function abrirModalCortecloud(data) {
+  const tsv = data.tsv || "";
+  $("#cc-tsv-preview").value = tsv;
+  $("#btn-cc-abrir").href = data.url_cortecloud || "https://cortecloud.com.br";
+  const copiou = await copiarTexto(tsv);
+  const statusEl = $("#cc-status-msg");
+  if (copiou) {
+    statusEl.className = "alert alert-success";
+    statusEl.textContent = `✅ ${data.total_pecas} peça(s) (${data.total_linhas} linhas) copiadas e projeto salvo no histórico!`;
+  } else {
+    statusEl.className = "alert alert-error";
+    statusEl.textContent = "⚠️ Clique em 'Copiar novamente' abaixo antes de colar no Cortecloud.";
+  }
+  $("#modal-cortecloud").classList.remove("hidden");
+}
+
+async function enviarParaCortecloud() {
+  const rev = state.revisao;
+  if (!rev.linhas.length) {
+    showToast("Mantenha pelo menos uma peça antes de enviar.", "error");
+    return;
+  }
+  const fornecedores = Array.from(rev.fornecedoresSelecionados);
+  const btn = $("#btn-enviar-cortecloud");
+  btn.disabled = true;
+  btn.textContent = "⏳ Preparando...";
+
+  try {
+    const resp = await apiFetch("/api/cortecloud/preparar", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        cliente: rev.cliente,
+        ambiente: rev.ambiente,
+        nome_xml: rev.nomeXml,
+        fornecedores: fornecedores.length ? fornecedores : ["Cortecloud"],
+        colunas: rev.colunas,
+        linhas: rev.linhas.map((l) => l.valores),
+      }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      showToast(data.detail || "Erro ao preparar dados para o Cortecloud.", "error");
+      return;
+    }
+    await abrirModalCortecloud(data);
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🚀 Enviar para Cortecloud";
+  }
+}
+
+window.enviarHistoricoCortecloud = async function (id) {
+  try {
+    const resp = await apiFetch(`/api/historico/${id}/cortecloud`);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      showToast(data.detail || "Erro ao preparar projeto para o Cortecloud.", "error");
+      return;
+    }
+    await abrirModalCortecloud(data);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+};
 
 async function exportarExcel() {
   const rev = state.revisao;

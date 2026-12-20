@@ -300,11 +300,31 @@ class TestWebAppOnline(unittest.TestCase):
     self.assertEqual(dl.status_code, 200)
     self.assertGreater(len(dl.content), 100)
 
+    # 5b. Preparar TSV direto para Cortecloud (novo e do histórico)
+    cc_novo = self.client.post(
+        "/api/cortecloud/preparar",
+        json={
+            "cliente": dados["cliente"],
+            "ambiente": dados["ambiente"],
+            "nome_xml": "cozinha.xml",
+            "fornecedores": ["Teletintas"],
+            "colunas": dados["colunas"],
+            "linhas": [l["valores"] for l in dados["linhas"]],
+        },
+    )
+    self.assertEqual(cc_novo.status_code, 200)
+    self.assertEqual(len(cc_novo.json()["tsv"].splitlines()), 3)
+    self.assertIn("\t", cc_novo.json()["tsv"])
+
+    cc_hist = self.client.get(f"/api/historico/{proj_id}/cortecloud")
+    self.assertEqual(cc_hist.status_code, 200)
+    self.assertEqual(len(cc_hist.json()["tsv"].splitlines()), 3)
+
     # 6. Excluir do histórico
     self.assertEqual(
         self.client.delete(f"/api/historico/{proj_id}").status_code, 200
     )
-    self.assertEqual(len(self.client.get("/api/historico").json()["projetos"]), 1)
+    self.assertEqual(len(self.client.get("/api/historico").json()["projetos"]), 2)
 
   def test_obter_url_online_remota_usa_manifesto_e_fallback(self):
     manifesto = json.dumps({

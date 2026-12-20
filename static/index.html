@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Conversor XML Promob / Start KNR — Online</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=2.1.0" />
 </head>
 <body>
   <!-- Toast de notificações -->
@@ -290,9 +290,14 @@
                 <span class="export-label">💾 Exportar para:</span>
                 <div id="rev-chips-fornecedores" class="chips-group"></div>
               </div>
-              <button id="btn-exportar-excel" type="button" class="btn btn-primary btn-lg">
-                💾 Exportar e Baixar Excel
-              </button>
+              <div class="export-actions">
+                <button id="btn-enviar-cortecloud" type="button" class="btn btn-blue btn-lg">
+                  🚀 Enviar para Cortecloud
+                </button>
+                <button id="btn-exportar-excel" type="button" class="btn btn-primary btn-lg">
+                  💾 Exportar e Baixar Excel
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -424,6 +429,36 @@
     </div>
   </div>
 
-  <script src="/static/app.js"></script>
+  <!-- MODAL CORTECLOUD -->
+  <div id="modal-cortecloud" class="modal-backdrop hidden">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <h3>🚀 Pronto para colar no Cortecloud</h3>
+        <button id="btn-close-cortecloud" class="btn-icon" aria-label="Fechar">✕</button>
+      </div>
+      <div class="stack-sm">
+        <div id="cc-status-msg" class="alert alert-success">
+          ✅ Peças copiadas para a área de transferência!
+        </div>
+        <ol class="cc-steps">
+          <li>Clique em <strong>Abrir Cortecloud</strong> abaixo e entre em <strong>Novo Serviço</strong>.</li>
+          <li>Clique em <strong>Importar peças → Colar dados da planilha ou Excel</strong>.</li>
+          <li>Pressione <strong>Ctrl + V</strong> dentro da caixa do Cortecloud e vincule os materiais.</li>
+        </ol>
+        <div class="field">
+          <label for="cc-tsv-preview">Dados prontos (sem cabeçalho, separados por TAB)</label>
+          <textarea id="cc-tsv-preview" class="cc-textarea" rows="6" readonly></textarea>
+        </div>
+        <div class="actions-bar mt-sm">
+          <button type="button" id="btn-cc-copiar" class="btn btn-outline">📋 Copiar novamente</button>
+          <a id="btn-cc-abrir" href="https://cortecloud.com.br" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
+            🌐 Abrir Cortecloud
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=2.1.0"></script>
 </body>
 </html>
